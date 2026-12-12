@@ -22,7 +22,7 @@ INJECTS = [
     ("注入外部项目路径（试 M1）", "references/checklists-and-antipatterns.md",
      "\n\n某个外部项目的引用：`other_proj/src/module.py`\n"),
     ("注入真实模块名（试 M1）", "references/checklists-and-antipatterns.md",
-     "\n\n某个真实模块：`rslab.scenario`\n"),
+     "\n\n某个真实模块：`zzproj.some_module`\n"),
     ("注入提交号（试 M2）", "references/checklists-and-antipatterns.md",
      "\n\n那次提交：`a1b2c3d4e5`\n"),
     ("注入外部仓库地址（试 M3）", "references/checklists-and-antipatterns.md",
