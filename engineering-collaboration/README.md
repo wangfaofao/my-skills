@@ -17,9 +17,8 @@
 | 形态 | 一句话 | 文件 |
 |---|---|---|
 | **分工** | 设计归主代理，实现归子代理，研究也归子代理（只读） | `SKILL.md` §二 |
-| **任务书** | 一个可验收的目标 ＋ 七件套 ＋ effort 档位 | `SKILL.md` §三 |
-| **双子代理 TDD** | 判据（红）与实现（绿）**必须两个不同的代理**，实现方**不许读判据** | `references/dispatch-and-worktrees.md` §4.2 |
-| **护栏** | 写成日程与可检查项，不是提醒 | `references/guardrails-and-schedules.md` |
+| **任务书** | 一个可验收的目标 ＋ 七件套 | `SKILL.md` §三 |
+| **双子代理 TDD** | 判据（红）与实现（绿）**必须两个不同的代理**，实现方**不许读判据** | `references/dispatch-and-worktrees.md` §3.2 |
 | **三类文档** | 工作（主+子）／用户沟通（主+用户）／设计（用户+主），各占一个目录 | `references/document-discipline.md` |
 | **用户方向把控** | 方向确认门 ＋ 给用户看的决策卡 ＋ 「智能体决策」兜底 | `references/user-direction-and-gates.md` |
 

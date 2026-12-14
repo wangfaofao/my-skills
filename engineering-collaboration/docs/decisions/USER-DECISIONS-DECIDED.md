@@ -8,6 +8,29 @@
 
 ## 已决策（当前仍生效的）
 
+### D-18 本 skill 不再规定子代理的模型与 effort 选择，也不覆盖定时任务
+决定：① 删除"子代理的模型与 effort"的**选择规定**（§二 整段、任务书模板里的派活参数行、
+`references/dispatch-and-worktrees.md` 的「只给 effort，不给模型」整节、子代理自守第 0 条、
+清单／设计文档／README 里的对应字样）；② 删除**定时任务机制**（§四 的周期护栏表、
+`references/guardrails-and-schedules.md` **整个文件**、护栏自检小节、gauges 里的「护栏自身也要有取样块」段）；
+③ 随之重编号受影响的章节，并把量具同步改掉（自检在场检查 ＋ 变异取样块：79 → 78 条）。
+来龙去脉：用户 2026-12-14 直接指令——"这个 skill 中的关于子代理的模型和 effort 选择的部分删除，
+定时任务部分的内容也删除。"
+理由：这两块是**宿主环境的能力**，不是方法论本身——模型与 effort 由运行器决定，
+定时任务由调度器／外部工具承担。写进一个**通用** skill，只会让人以为"这个 skill 规定了怎么选模型、怎么排期"，
+而它实际管不了 ⇒ 属于**职责越界**。删的时候保住了两块不该丢的东西：
+① 「停摆时发提醒卡」等**确认状态处置规则**，从被删文件搬进 `references/user-direction-and-gates.md` §4.1
+（它不是定时任务，是状态规则）；② 派活闸门表与闸门自身的纪律**保留**——删掉的只是"定时跑"那一类。
+影响面：`SKILL.md`（§二／§三／§3.2／§3.3／§四／§五／§七／§八）、
+`references/dispatch-and-worktrees.md`（删一节 ＋ 重编号）、`references/user-direction-and-gates.md`（§4.1 补回确认状态处置表）、
+`references/gauges-and-verification.md`（删一节 ＋ 重编号）、`references/checklists-and-antipatterns.md`（删护栏自检小节与一条反模式）、
+`references/existing-skills-map.md`、`references/docs-and-decisions.md`、`subagent/subagent-self-discipline.md`、
+`README.md`、`docs/design/DESIGN.md`、`scripts/check_selfcheck.py`、`scripts/mutation_check_selfcheck.py`
+时间：2026-12-14
+依据：**用户回复**（2026-12-14，直接指令）
+保留理由：**常驻约束**：本 skill 今后不再规定子代理的模型／effort 选择，也不覆盖定时任务（周期护栏）
+备注：验证记录 §7～§18 里"effort""定时护栏"等字样是**当时的实测记录**，属历史，保留不改；现行条款已删。
+
 ### D-16 公开接口的形状归用户（第四轮压测的根因修复）
 决定：新定一个**公开接口**的形状（字段集／切词口径／要不要嵌套）＝**对外承诺＝用户的资产**：
 ① `references/user-direction-and-gates.md` §2 的重大决策清单加**第 8 条**；
@@ -75,7 +98,7 @@
 时间：2026-12-11
 影响面：`references/document-discipline.md`（提示词①＋检查表）＋ `scripts/check_docs.py`（新规则 T1）
 ＋ `scripts/validate_check_docs.py`（12 规则）＋ `SKILL.md`（§3.3 改写、frontmatter、收尾清单）
-＋ `references/docs-and-decisions.md` §4 ＋ `references/checklists-and-antipatterns.md` §4.5/§5
+＋ `references/docs-and-decisions.md` §4 ＋ `references/checklists-and-antipatterns.md` §4.5／§4.6
 ＋ `scripts/check_selfcheck.py` 与 `scripts/mutation_check_selfcheck.py` 的锚点同步。
 依据：用户回复「Q-A=A」（2026-12-11，本轮代理自决的四条一次审阅通过）
 保留理由：**常驻约束**：发布前审计清单（对照 `writing-skills` 的部署清单逐条对）——每轮改造收尾都要过一遍，不绑定具体工作条目

@@ -143,8 +143,8 @@ dd = read("references/docs-and-decisions.md")
 check("docs-and-decisions 含用户决策档小节", dd is not None and "## 3. 用户决策档" in dd)
 check("docs-and-decisions 含决策卡生命周期", dd is not None and "卡片生命周期" in dd)
 
-gw = read("references/guardrails-and-schedules.md")
-check("护栏文件含「方向确认门」小节", gw is not None and "## 2.1 方向确认门" in gw)
+udg = read("references/user-direction-and-gates.md")
+check("方向文件含「确认状态的处置」表", udg is not None and "### 4.1 确认状态的处置" in udg)
 
 dw = read("references/dispatch-and-worktrees.md")
 check("派活文件含「用户确认」条款", dw is not None and "- **用户确认**：" in dw)
@@ -169,7 +169,6 @@ TDD_CHECKS = [
         ("决策卡必须落文件并给路径", "不许只在对话里抛问题"),
         ("文档分工小节", "### 3.4 文档：各自给谁看、什么时候更新"),
         ("智能体决策机制", "为什么\"智能体决策\"是机制而不是判定"),
-        ("文档纪律巡检护栏", "文档纪律巡检"),
         ("收尾·文档更新时机", "这几类文档按更新时机更新了吗"),
         ("收尾·智能体决策落档", "我（代理）这轮自拿的主意，落进「智能体决策」文档了吗"),
         ("收尾·工作完成三件事", "顺手删它引用的已决策条目"),
@@ -198,7 +197,7 @@ TDD_CHECKS = [
     ("references/dispatch-and-worktrees.md", read("references/dispatch-and-worktrees.md"), [
         ("派活·不许委派方向责任", "不许把方向责任委派出去"),
         ("派活·三种正确写法", "任务书里的正确写法"),
-        ("派活顺序小节", "## 4.2 双子代理 TDD 的派活顺序与写集互斥"),
+        ("派活顺序小节", "## 3.2 双子代理 TDD 的派活顺序与写集互斥"),
         ("契约优先", "契约是唯一真相源"),
         ("硬凑通过防线表", "怎么防"),
         ("写集互斥", "写集互斥"),
@@ -225,7 +224,7 @@ TDD_CHECKS = [
         ("模块文档形态", "docs/design/modules/<模块>.md"),
     ]),
     ("references/gauges-and-verification.md", read("references/gauges-and-verification.md"), [
-        ("红阶段判据小节", "## 3. 红阶段判据"),
+        ("红阶段判据小节", "## 2. 红阶段判据"),
         ("装载失败不算红", "被测对象缺失"),
     ]),
     ("references/checklists-and-antipatterns.md", read("references/checklists-and-antipatterns.md"), [

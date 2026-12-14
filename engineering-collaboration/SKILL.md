@@ -1,6 +1,6 @@
 ---
 name: engineering-collaboration
-description: Use when running a long-lived engineering project with subagents, when a task needs several agents or a worktree, when implementing a function or class needs test-first work split across two subagents (one writes the criterion, one writes the code, and the implementer must not see the test), when the user must rule on scope or trade-offs or the project's direction, when work is moving ahead without the user's confirmation (waterfall push-through), when a decision must be recorded, shown to the user and later superseded, when setting up a project's three document types (work log, user-decision log, design doc), when a probe or test must not be trivially true, or when subagents keep circling without landing work. Covers the main-agent/subagent split, goal-shaped task briefs, twin-subagent TDD with a shared contract, effort selection, worktree and git discipline, the three-document layout with its checker and scaffold generator, and the user direction gate (decision cards the user can answer in one minute).
+description: Use when running a long-lived engineering project with subagents, when a task needs several agents or a worktree, when implementing a function or class needs test-first work split across two subagents (one writes the criterion, one writes the code, and the implementer must not see the test), when the user must rule on scope or trade-offs or the project's direction, when work is moving ahead without the user's confirmation (waterfall push-through), when a decision must be recorded, shown to the user and later superseded, when setting up a project's three document types (work log, user-decision log, design doc), when a probe or test must not be trivially true, or when subagents keep circling without landing work. Covers the main-agent/subagent split, goal-shaped task briefs, twin-subagent TDD with a shared contract, worktree and git discipline, the three-document layout with its checker and scaffold generator, and the user direction gate (decision cards the user can answer in one minute).
 ---
 
 # 工程协作方法论（主 skill）
@@ -61,12 +61,10 @@ M2 不许出现提交号；M3 不许出现外部仓库地址。
 
 **子代理不继承主代理的会话上下文**——凡是你"以为对方知道"的事，都必须写进任务书。
 
-**子代理的模型与 effort**：**模型不指定**（继承主代理当前模型），**只给 effort**
-（`medium`／`high`／`xhigh`；不用 `low`／`max`）。判据见 `references/dispatch-and-worktrees.md`。
 
 ## 三、任务书（`/goal` 形态）
 
-每个子任务写成**一个可验收的目标**。七件套 ＋ 两条派活参数：
+每个子任务写成**一个可验收的目标**。七件套：
 
 ```
 目标：<一句话，做完能拿什么证据说明它成了；把验收写进目标句本身>
@@ -76,7 +74,6 @@ M2 不许出现提交号；M3 不许出现外部仓库地址。
 判据：<数字或命令；含"红测必须真红""与基线逐个对照"这类要求>
 交付：<交哪个文件／什么产物；回报哪几项>
 纪律：<禁止块，原样附上>
-派活参数：effort=<档位>（选档理由一句）；模型不指定，继承主代理
 用户确认：<卡片编号 Qn；或"无需确认：<理由>">    ← 受方向影响的活，没 Qn 就不许派
 用到的 skill：<skill 名>（<用来做什么>）        ← 读了不算用，产物里要留痕
 子代理自守：<指向 subagent/subagent-self-discipline.md 的路径，并写明"开工前完整读一遍">
@@ -183,7 +180,7 @@ I 若照着断言写代码，会把"让判据变绿"当成目标 ⇒ 产出只�
 不做：不实现功能、不为了让测试过而放宽断言、不改期望值来源。
 判据：跑 `pytest <该文件> -q` 必须失败，且失败原因是**断言失败**；把失败输出贴进回报。
 交付：<tests/ 文件> ＋ 失败输出 ＋ 提交号。
-纪律：<禁止块>；派活参数：effort=<档>（理由）；用户确认：<Qn>；用到的 skill：tdd
+纪律：<禁止块>；用户确认：<Qn>；用到的 skill：tdd
 子代理自守：<路径>
 ```
 
@@ -201,7 +198,7 @@ I 若照着断言写代码，会把"让判据变绿"当成目标 ⇒ 产出只�
 方案：<签名与口径已定死的地方直接写>
 判据：`pytest <该文件> -q` 全绿；**改坏实现时该判据必须翻红**（变异实证，贴输出）。
 交付：<src/ 文件> ＋ 绿/红输出 ＋ 提交号。
-纪律：<禁止块>；派活参数；用户确认；用到的 skill
+纪律：<禁止块>；用户确认；用到的 skill
 子代理自守：<路径>
 ```
 
@@ -223,7 +220,7 @@ I 若照着断言写代码，会把"让判据变绿"当成目标 ⇒ 产出只�
 | 3 | 子代理派活与验收（结果数字） | 工作文档条目 ＋ 提交说明 | 条目做完即删 |
 | 4 | 决策留痕（确认了哪些 Qn、取代了谁） | 已决策文档 | 决策落地即删 |
 | 5 | 待拍板档（未决 Qn） | **等待决策文档** | 用户回复即移走 |
-| 6 | 待实现档（票据＋effort＋用户确认） | **工作文档**条目 | 做完即删条目 |
+| 6 | 待实现档（票据＋用户确认） | **工作文档**条目 | 做完即删条目 |
 | 7 | **skill 留痕表**（表头固定三列：skill／用来做什么／产物里的痕迹；另附"没用上的 skill 与原因"） | 工作文档抬头 ＋ 提交说明 | 下一轮覆盖 |
 | 8 | 证据（可复算的命令与数字） | 提交说明 | 随 git |
 | 9 | 下一步与接手指引 | 工作文档抬头 ＋ 提交说明 | 下一轮覆盖 |
@@ -277,25 +274,12 @@ I 若照着断言写代码，会把"让判据变绿"当成目标 ⇒ 产出只�
 细则与模板：`references/document-discipline.md`、`templates/`；
 自动检查：`scripts/check_docs.py`（查"更新时机有没有被漏掉"）。
 
-## 四、护栏与闸门（写成日程，不是提醒）
+## 四、派活闸门（每次派活前挡一次）
 
-护栏分两类，**不要混在一张表里**：**周期护栏**是定时跑的任务，**派活闸门**是每次派活前挡一次。
-两类各自的行数都要少——行数越多，落地时被复现得越少（实测：七行混排时只复现 3～6 行，
-按下面两组各 3～4 行排，复现率明显更高）。
+闸门是**派活前挡一次**的检查——不是提醒，也不是定时任务：它在每次派活前跑一次。
+**行数要少**：行数越多，落地时被完整复现的概率越低。
 
-### 4.1 周期护栏（定时跑，每条写清：频率 · 检查什么 · 判定 · 触发后做什么 · 谁负责）
-
-| 护栏 | 频率 | 判定 | 触发后 |
-|---|---|---|---|
-| 子代理进度巡视 | 每 30 分钟 | 连续两个周期**没有新文件／新产物**（不看"是否还在跑"） | 介入：自己给明确方案，或请用户拍板 |
-| 工作文档巡检 | 每小时或每轮结束 | 三类陈旧：做完却还留着／已拍板却还在拍板栏／已落地却还写着待修 | 就地改那一份文档并提交 |
-| 数字与证据新鲜度 | 每次改实现或量具之后 | 验收报告覆盖的提交号落后于 HEAD，或文档里的数字不是实测值 | 重跑并重算，只改数字不改结论 |
-| 决策一致性 | 每若干轮 | 同一件事两处口径矛盾 | **替换**旧条目并标注取代关系 |
-| 用户确认状态巡检 | 每轮结束 | 待确认卡超期未回／已确认卡没转档／已转档口径没进设计与任务书 | 出提醒卡 ＋ 补转档；**不许静默往下推** |
-| **九项骨架巡检** | 每轮结束 | §3.3 九项有缺项或落错文档；skill 留痕表的"没用上的 skill 与原因"空着 | 当轮补齐那一项并提交（只补那一项） |
-| **文档纪律巡检** | 每轮结束 ＋ 每次派活前 | `scripts/check_docs.py` 报出错误：工作条目缺依据决策／悬空引用／完成的条目没删／决策被复制没移动／已决策条目成垃圾／设计文档有历史痕迹 | 当轮修掉并提交（只改被点名的文档） |
-
-### 4.2 派活闸门（每次派活前挡一次，不是定时任务）
+### 4.1 派活闸门
 
 | 闸门 | 判定 | 触发后 |
 |---|---|---|
@@ -306,12 +290,12 @@ I 若照着断言写代码，会把"让判据变绿"当成目标 ⇒ 产出只�
 | **规格优先门** | I 的任务书里出现测试路径/断言内容了吗？目标句写成"实现行为"还是"让测试通过"？契约有"不可遗漏项"吗？ | 改任务书：去掉测试细节、目标句改成行为、契约补不可遗漏项 |
 | **防凑合门** | 实现里出现硬编码期望值、按测试数据分支、吞异常、放宽断言吗？ | 退回重写；**不许**用"判据已绿"结案 |
 
-### 4.3 护栏自身的纪律
-- **要能处置，不能只报警**（只报不处置的护栏等于没有）；
+### 4.2 闸门自身的纪律
+- **要能处置，不能只报警**（只报不处置的闸门等于没有）；
 - **判定不许恒真**：基于新产物，不基于"还在跑"；
-- **每条护栏都要有取样块**：定期造一个能触发它的小样本，验证判定链路真的会触发；
+- **每条闸门都要有取样块**：造一个能触发它的小样本，验证判定链路真的会触发；
   连续两次不触发就把它停用（不许让它继续报绿）；
-- 产物要有痕；护栏之间别互相踩（写集互斥 ＋ 同拍固定执行顺序）。
+- **闸门之间别互相踩**：写集互斥 ＋ 同拍固定执行顺序 ＋ 同一时刻同一文件只有一个写入者。
 
 ## 五、现有 skill 的调用点（**按环节显式调用，不要另造轮子**）
 
@@ -340,8 +324,8 @@ I 若照着断言写代码，会把"让判据变绿"当成目标 ⇒ 产出只�
 | 逐条派实现子代理 ＋ 每条复核 | **`subagent-driven-development`** | 一条任务派一个全新实现子代理，交回后复核（规格符合度 ＋ 代码质量），全部做完再整体复核一次；本机当前两条通路都装得上（**以 `check_selfcheck.py` 的当场输出为准**），否则用本 skill §三 的任务书形态 ＋ `code-review` 顶上 |
 | 体量很大的路线 | **`wayfinder`** | 画成"决策票据地图"，一次解决一个决策 |
 | 待办分类与产出任务书 | **`triage`** | 分类→验证→必要时拷问→产出 agent-ready brief |
-| 长期统筹与日程 | **`chief-of-staff`** | 长期目标＋协调子代理与**日程**（护栏的长期执行者） |
-| 设计护栏／工作流本身 | **`loop-me`** | 用拷问式产出 workflow specs |
+| 长期统筹 | **`chief-of-staff`** | 长期目标＋协调子代理 |
+| 设计工作流本身 | **`loop-me`** | 用拷问式产出 workflow specs |
 | 会话复盘、把坑回写进 skill | **`retro`** | 复盘产出改进建议 ⇒ 回写本 skill |
 | 与用户一起写文档 | **`doc-coauthoring`** | 结构化写文档流程 |
 | 用户没听懂你的表述 | **`wait-what`** | 重新表述，用项目术语表的统一词汇 |
@@ -435,8 +419,7 @@ I 若照着断言写代码，会把"让判据变绿"当成目标 ⇒ 产出只�
 
 ## 七、指针（按需读，不要一次全塞进上下文）
 
-- `references/dispatch-and-worktrees.md` —— 任务书模板细节、effort 判据、工作树与 git 职责
-- `references/guardrails-and-schedules.md` —— 护栏怎么写、介入流程、巡查判定
+- `references/dispatch-and-worktrees.md` —— 任务书模板细节、工作树与 git 职责
 - `references/docs-and-decisions.md` —— 设计文档 vs 工作文档、决策的增删改查与取代关系
 - `references/document-discipline.md` —— **文档分工**（工作／用户沟通三份／设计两级）的职责、两条流转链、清理规则、写作提示词、检查项
 - `templates/` —— 文档模板（按目录分：`work/` / `decisions/` / `design/`＋`design/modules/`）
@@ -464,7 +447,7 @@ I 若照着断言写代码，会把"让判据变绿"当成目标 ⇒ 产出只�
 1. 这是事实、实现还是设计？设计我自己定了吗？
 2. **这是方向问题吗？**是 ⇒ 出决策卡给用户，**等确认**；不要自己定死（§六）。
 3. 粒度闸门过了吗（做哪些／不做哪些／怎么算做完）？
-4. 任务书七件套 ＋ 两条派活参数 ＋ **用户确认（Qn）** ＋ **用到的 skill** ＋ 自守段引用，齐了吗？
+4. 任务书七件套 ＋ **用户确认（Qn）** ＋ **用到的 skill** ＋ 自守段引用，齐了吗？
 5. **本轮用哪个 skill、用来干什么**（写在工作文档里）？
 
 **派活前（闸门）**

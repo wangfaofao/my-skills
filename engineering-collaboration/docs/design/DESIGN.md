@@ -18,8 +18,7 @@
 | `SKILL.md` | 主文件：五条核心 ＋ §一 通用纪律归属 ＋ §二 分工落法 ＋ §三 任务书（含 §3.1 双子代理 TDD、§3.2 两份任务书、§3.3 工作记录九段骨架、§3.4 三类文档）＋ §四 护栏与闸门 ＋ §五 现有 skill 调用点 ＋ §六 用户方向把控 | 主代理 |
 | `references/user-direction-and-gates.md` | 方向确认门细则：责任分层、重大决策**八条**（含「新定公开接口的形状」）、确认门四步、预授权区间、决策卡模板、阶段闸门 | 主代理 |
 | `references/document-discipline.md` | 三类文档的职责、流转链、清理规则、写作提示词、检查项 | 主代理 |
-| `references/dispatch-and-worktrees.md` | 任务书模板细节、effort 判据、工作树与 git 职责、双子代理 TDD 派活顺序 | 主代理 |
-| `references/guardrails-and-schedules.md` | 护栏写法、介入流程、巡查判定 | 主代理 |
+| `references/dispatch-and-worktrees.md` | 任务书模板细节、工作树与 git 职责、双子代理 TDD 派活顺序 | 主代理 |
 | `references/gauges-and-verification.md` | 量具口径：前提式判据的取样块、红阶段判据 | 主代理 |
 | `references/checklists-and-antipatterns.md` | 各阶段检查清单、反模式表、**历轮压测的验证记录** | 主代理 |
 | `references/docs-and-decisions.md` | 决策的增删改查与取代关系 | 主代理 |

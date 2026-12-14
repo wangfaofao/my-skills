@@ -18,7 +18,7 @@
 | 逐条派实现子代理＋每条复核 | `subagent-driven-development` | 一条任务派一个全新实现子代理，交回后复核（规格符合度＋代码质量），全部做完再整体复核一次 | `~/.codex/skills/subagent-driven-development`（Claude 侧同名软链） |
 | 大体量路线 | `wayfinder` | 画成决策票据地图，一次解决一个决策 | `~/.codex/skills/wayfinder` |
 | 待办分类与任务书 | `triage` | 分类→验证→拷问→agent-ready brief | `~/.codex/skills/triage` |
-| 长期统筹与日程 | `chief-of-staff` | 管子代理与日程（护栏执行者） | `~/.codex/skills/chief-of-staff` |
+| 长期统筹 | `chief-of-staff` | 协调子代理与长期目标 | `~/.codex/skills/chief-of-staff` |
 | 设计护栏/工作流 | `loop-me` | 拷问式产出 workflow specs | `~/.codex/skills/loop-me` |
 | 复盘回写 | `retro` | 改进建议回写进本 skill | `~/.codex/skills/retro` |
 | 与用户一起写文档 | `doc-coauthoring` | 结构化写文档流程 | `~/.codex/skills/doc-coauthoring` |
@@ -48,7 +48,6 @@
 - `grilling` 家族最值得常用：它把"丢给用户一串选项"变成**有结构的拷问**，
   天然产出"选项与取舍＋建议"。
 - `to-tickets` 的**阻塞边**与"依赖顺序即合并顺序"是同一件事的两种说法。
-- `chief-of-staff` 明确管日程 ⇒ 定时护栏可以整体交给它跑。
 - `subagent-driven-development` ＝ 本 skill "逐条派实现子代理＋逐条复核"的现成实现，
   与主文件 §二"设计归主代理、实现归子代理"是同一件事的两种粒度，**不要两套并行**。
 - `code-review` 是**自己去评审**，`requesting-code-review` 是**派人来评审**，
