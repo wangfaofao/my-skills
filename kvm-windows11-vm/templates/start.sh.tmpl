@@ -1,0 +1,85 @@
+#!/bin/bash
+# Windows 11 虚拟机启动脚本（KVM/QEMU）
+#   ./start.sh             正常运行：从已装磁盘启动
+#   INSTALL=1 ./start.sh   安装模式：挂安装 ISO + 应答软盘
+# 占位符：__VMDIR__ __ISO__ __DISK__ __RDP_PORT__ __VNC_PORT__
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+ISO="${ISO:-__ISO__}"
+MEM="${MEM:-16384}"; CPUS="${CPUS:-4}"; DISK="${DISK:-120G}"
+VNC="${VNC:-__VNC_PORT__}"; RDP_PORT="${RDP_PORT:-__RDP_PORT__}"
+HOSTFWD_ADDR="${HOSTFWD_ADDR:-127.0.0.1}"
+INSTALL="${INSTALL:-0}"
+
+[ -f "$DIR/iso/virtio-win.iso" ] || { echo "× 缺少 virtio 驱动 ISO"; exit 1; }
+[ -f "$DIR/OVMF_VARS_4M.fd" ] || cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$DIR/OVMF_VARS_4M.fd"
+
+if [ ! -f "$DIR/win11.qcow2" ]; then
+  echo "→ 创建磁盘 $DISK"; qemu-img create -f qcow2 "$DIR/win11.qcow2" "$DISK" >/dev/null
+fi
+
+# vTPM 2.0
+if ! pgrep -f "swtpm socket.*$DIR/tpm" >/dev/null 2>&1; then
+  mkdir -p "$DIR/tpm"; rm -f "$DIR/tpm/swtpm.sock"
+  setsid nohup swtpm socket --tpm2 --tpmstate dir="$DIR/tpm" \
+    --ctrl type=unixio,path="$DIR/tpm/swtpm.sock" \
+    --flags not-need-init,startup-clear --log level=1 >"$DIR/tpm/swtpm.log" 2>&1 </dev/null &
+  disown 2>/dev/null; sleep 1
+fi
+
+DEV=(); BOOT="order=c"
+if [ "$INSTALL" = "1" ]; then
+  [ -f "$ISO" ] || { echo "× 找不到安装 ISO: $ISO"; exit 1; }
+  DEV=(
+    -device ide-cd,drive=cdwin,bus=ide.0
+    -device ide-cd,drive=cdvirtio,bus=ide.1
+    -drive if=none,id=cdwin,file="$ISO",media=cdrom,readonly=on
+    -drive if=none,id=cdvirtio,file="$DIR/iso/virtio-win.iso",media=cdrom,readonly=on
+    -drive if=floppy,index=0,format=raw,file="$DIR/answer.img"
+  )
+  BOOT="order=c"   # 磁盘优先：首次启动磁盘不可引导会自动回落到光驱
+fi
+
+# 先启动辅助应答脚本（它们会等待 monitor socket 出现）——
+# 必须在 QEMU 之前启动，否则会错过只有 2 秒窗口的 "Press any key" 提示
+if [ "$INSTALL" = "1" ]; then
+  setsid nohup python3 "$DIR/autokey.py" >/dev/null 2>&1 </dev/null & disown 2>/dev/null
+  setsid nohup python3 "$DIR/answerkeys.py" >/dev/null 2>&1 </dev/null & disown 2>/dev/null
+fi
+
+echo "→ 启动 QEMU ($([ "$INSTALL" = 1 ] && echo 安装模式 || echo 正常运行))"
+# 注意：不要用 exec，否则上面的辅助脚本会失效
+qemu-system-x86_64 2>>"$DIR/qemu-stderr.log" \
+  -name win11,process=win11 \
+  -machine q35,smm=on,vmport=off,hpet=off,mem-merge=off \
+  -accel kvm -cpu host -smp "$CPUS" -m "$MEM" \
+  -rtc base=localtime \
+  -global ICH9-LPC.disable_s3=1 \
+  -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+  -global driver=cfi.pflash01,property=secure,value=on \
+  -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
+  -drive if=pflash,format=raw,unit=1,file="$DIR/OVMF_VARS_4M.fd" \
+  -drive if=none,id=disk0,file="$DIR/win11.qcow2",format=qcow2,cache=writeback,discard=unmap \
+  -device ide-hd,drive=disk0,bus=ide.2 \
+  "${DEV[@]}" \
+  -netdev user,id=net0,hostfwd=tcp:${HOSTFWD_ADDR}:${RDP_PORT}-:3389 \
+  -device e1000,netdev=net0,romfile=/usr/share/qemu/efi-e1000.rom \
+  -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
+  -chardev socket,id=chrtpm,path="$DIR/tpm/swtpm.sock" \
+  -tpmdev emulator,id=swtpm0,chardev=chrtpm \
+  -device tpm-tis,tpmdev=swtpm0 \
+  -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 \
+  -boot $BOOT \
+  -vga std -display none \
+  -vnc 127.0.0.1:$VNC \
+  -serial file:"$DIR/serial.log" \
+  -monitor unix:"$DIR/monitor.sock",server,nowait \
+  -pidfile "$DIR/qemu.pid" \
+  -no-shutdown \
+  -daemonize
+
+# OVMF 的 "Press any key to boot from CD" 只有 2 秒窗口，超时会转 PXE
+if [ "$INSTALL" = "1" ]; then
+  setsid nohup python3 "$DIR/autokey.py" >/dev/null 2>&1 </dev/null &
+  disown 2>/dev/null
+fi
