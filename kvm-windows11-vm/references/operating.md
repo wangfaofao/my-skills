@@ -220,3 +220,27 @@ print(s.recv(65536).decode(errors="replace"))
 2. 真实结果（版本号 / 输出 / 报错原文），不要转述成"已完成"
 3. 通道用过哪条（T3 环境通道 / QMP）
 4. 若中途需要用户动作，说清楚"在哪台机器上做什么"，一步一条
+
+---
+
+## 7. 宿主 → 客机投递文件（装包、脚本、补丁）
+
+客机能通过 SLIRP 访问宿主：`10.0.2.2:<宿主端口>` → 宿主 `127.0.0.1:<同端口>`。
+
+宿主侧（用 systemd 起，别用 `nohup &`，见坑 #36）：
+
+```bash
+mkdir -p /tmp/t3fix && cp vc_redist.x64.exe /tmp/t3fix/
+systemd-run --user --unit=t3fix-http --property=Restart=always --collect \
+  /usr/bin/python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/t3fix
+```
+
+客机侧（交给客机 agent 执行即可）：
+
+```powershell
+Invoke-WebRequest http://10.0.2.2:8080/vc_redist.x64.exe -OutFile $env:TEMP\vc_redist.x64.exe
+```
+
+配合 T3 环境通道，完整的"宿主给客机装东西"链路是：
+**宿主备文件 → HTTP 服务 → delegate_task 让客机 agent 下载并安装 → agent 回报真实输出**。
+全程不碰 RDP/VNC，用户的会话不受影响。

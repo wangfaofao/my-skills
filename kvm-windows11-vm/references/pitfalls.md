@@ -260,3 +260,16 @@ systemd-run --user --unit=t3fix-http --property=Restart=always \
   --collect /usr/bin/python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/t3fix
 ```
 另外：客机执行脚本前先在宿主 `curl` 一次确认 200；SLIRP 里客机访问宿主走 `10.0.2.2:<宿主端口>` → 宿主 `127.0.0.1:<同端口>`，所以宿主服务绑 `127.0.0.1` 即可，不必放开到 `0.0.0.0`。
+
+### 37. 客机里 Rust/Tauri 程序报「找不到 VCRUNTIME140_1.dll」
+**症状**：客机里双击 `cc-switch.exe`（或任何 Rust/Tauri 打包的 exe）弹「由于找不到 VCRUNTIME140_1.dll，无法继续执行代码。重新安装程序可能会解决此问题。」
+**原因**：这类 exe 链接了 MSVC 2015-2022 x64 运行库，Windows 11 25H2 默认不带。
+**修法**：装 Microsoft Visual C++ 2015-2022 Redistributable x64。**不用人工去客机下载**——宿主先备好 `vc_redist.x64.exe`，再通过 T3 通道让客机 agent 自己下载安装：
+```powershell
+# 宿主：把文件放进 HTTP 服务目录
+sudo cp vc_redist.x64.exe /tmp/t3fix/    # systemd 用户单元已在跑 python http.server（见坑 #36）
+# 客机：
+Invoke-WebRequest http://10.0.2.2:8080/vc_redist.x64.exe -OutFile $env:TEMP\vc_redist.x64.exe
+Start-Process $env:TEMP\vc_redist.x64.exe -ArgumentList '/install','/quiet','/norestart' -Verb RunAs -Wait
+```
+UAC 弹窗点不掉时，用计划任务以最高权限跑同一条命令行。验证：`Test-Path C:\Windows\System32\vcruntime140_1.dll`。
