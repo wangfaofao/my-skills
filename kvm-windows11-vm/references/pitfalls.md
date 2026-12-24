@@ -197,3 +197,56 @@ docker run --rm --network host ubuntu:24.04 bash -c \
 ### 28. monitor 在客户机高负载时响应慢
 **症状**：截图脚本卡死（guest 正在装东西时 CPU 100%）。
 **修法**：给 monitor 连接加 `settimeout`，并且用 `screendump` 时带超时；必要时改用 RDP 截图。
+
+---
+
+## B. 通道与人类通道（用虚拟机时必读）
+
+### 29. agent 用 RDP/VNC 进客机，会把用户正在用的会话顶掉 ⚠️ 最坑
+**症状**：用户抱怨"我这边动不动 RDP 就断了"、"你是不是把我挤下来了"；Remmina 反复掉线。
+**原因**：QEMU 的 VNC 就是这块虚拟机的**物理显示器 + 物理键盘**（控制台），不是 Windows 的第二个会话。而 Windows 上**物理控制台的优先级高于 RDP**：控制台一有键鼠输入，Windows 立刻把 RDP 会话断开、会话还给控制台。用 xfreerdp/FreeRDP 自动化连进去更糟——**同一个账号只能有一个交互会话**，第二个 RDP 会直接接管。
+**修法**：RDP / VNC / QEMU 控制台 / monitor `sendkey` 全部划为**人类用户通道**，agent 一律不许用（见坑 #30–#33）。agent 要在客机里做事，走 **T3 环境通道**（宿主 T3 → 客机 T3 智能体）。
+
+### 30. Windows 上"同一账号不能同时登录"的准确说法
+**症状**：想"控制台也开着、RDP 也开着"，试了各种组合都不对。
+**原因**：不是协议问题，是 Windows 的会话模型——
+- 同一账号**只有一个交互会话**：RDP 用同一账号连进去 = 接管控制台那个会话，不是新建；
+- 物理控制台输入优先级**永远高于** RDP，一碰就把 RDP 踢掉；
+- **不同账号**才能共存（控制台 A + RDP B），但客户端版只支持一个控制台会话。
+**修法**：想要两路同时在线，就给控制台单独开一个账号（`net user vmconsole <密码> /add` + 加管理员组），RDP 继续用原账号。同一账号两路同看只能靠第三方 RDP Wrapper（违反 ToS、不稳，不建议）。
+
+### 31. T3 跨环境调用先做可达性探测，不通就直接失败、不重试
+**症状**：`delegate_task` 报 `WIN11-PRO did not answer at http://127.0.0.1:13443. It may be offline or asleep...`；`t3_thread_send`（带 environmentId）同样失败。
+**原因**：所有跨环境工具先 GET 一次环境登记的地址（`<vmdir>/t3-env.json` 里的 `hostPort`），探不通就直接放弃，**不会自动重试、也不会换路**。
+**修法**：先修通道（见坑 #32），别反复重派任务。
+
+### 32. 通道自举：hostfwd 只解决宿主侧，客机必须监听 0.0.0.0
+**症状**：宿主 `127.0.0.1:13443` 的 TCP 能连上，但**立刻被 RST**（ConnectionResetError）。
+**原因**：QEMU 的 `hostfwd=tcp:127.0.0.1:13443-:3773` 只是把宿主端口转给客机的 `10.0.2.15:3773`；客机上的 T3 若只绑 `127.0.0.1`（桌面版默认），对 `10.0.2.15` 的连接直接拒绝 → 宿主看到 RST（若是防火墙丢包则是超时，两者可区分）。
+**修法**（二选一，都是**让用户**在客机里做一次，agent 不要自己去敲图形界面）：
+- 客机 T3 设置里打开「局域网访问 / Local network access」，重启 T3；
+- 客机**管理员** PowerShell 一行：
+  ```powershell
+  netsh interface portproxy add v4tov4 listenport=3773 listenaddress=0.0.0.0 connectport=3773 connectaddress=127.0.0.1
+  ```
+  验证：`netsh interface portproxy show all`。
+
+### 33. 通道坏了不要"用 RDP 自动化救急"
+**症状**：通道不通，agent 顺手用 xfreerdp 连进客机跑命令 → 用户正在用的 RDP 被顶掉。
+**原因**：救急通道等于占用人类通道，代价由用户承担（掉线、丢上下文）。
+**修法**：通道不通时**如实告诉用户"需要你在客机里做这一步"**（打开局域网访问 / 跑一行 portproxy），或走 QMP `guest-exec`（见 `operating.md` 第 5 节）。宁可停一下，也不要抢通道。
+
+### 34. 跨环境派活时模型名要用**目标环境**提供的
+**症状**：`delegate_task` 报模型不可用 / provider 不可用。
+**原因**：直接把宿主的 `ccs-minimax-3/MiniMax-M3.1-Flash` 抄过去；客机环境里注册的是 `MiniMax-M3.1-Flash` 这种裸 id。
+**修法**：先跑 `orchestrator_capabilities` 看目标环境支持的 `providerInstanceId` + `model`，再填 `target`。
+
+### 35. SLIRP 网关地址不是 loopback，T3 link 只放行 loopback/Tailscale 的明文 http
+**症状**：在客机里执行 `t3 environment link http://10.0.2.2:3773 ...` 被拒（明文 http + 非回环地址）。
+**原因**：T3 的 link 出于安全只允许 **loopback 或 Tailscale 地址**走明文 http；QEMU 用户态网络的宿主地址是 `10.0.2.2`（NAT 网关），不满足。
+**修法**：在**客机**里起一个本地转发把宿主地址变成回环，再 link：
+```powershell
+# 客机：127.0.0.1:3774  →  宿主 10.0.2.2:3773
+t3 environment link http://127.0.0.1:3774 --pairing-code <配对码> --access full-access
+```
+这个转发要用**登录触发的计划任务**（普通用户没有开机触发的权限）；注意 exe 路径含括号时 `if (...)` 的 cmd 解析会出错，改用 `if exist "..."` 或直接用 PowerShell。

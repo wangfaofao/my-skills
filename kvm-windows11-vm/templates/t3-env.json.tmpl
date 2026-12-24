@@ -1,0 +1,8 @@
+{
+  "_comment": "通道登记：宿主通过 T3 环境通道把任务派给这台 VM 里的 T3 智能体。放在 VM 目录（与 start.sh 同级）。",
+  "environmentId": "<客机 T3 的 environmentId，从 t3_environment_links 里按 label 找>",
+  "label": "<人类可读名字，例如 WIN11-PRO>",
+  "guestT3Port": 3773,
+  "hostPort": 13443,
+  "_note": "hostPort 必须在 QEMU 的 hostfwd 里：hostfwd=tcp:127.0.0.1:<hostPort>-:<guestT3Port>；guestT3Port 对应客机 T3 监听的端口。"
+}

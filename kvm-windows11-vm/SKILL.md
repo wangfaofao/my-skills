@@ -1,11 +1,119 @@
 ---
 name: kvm-windows11-vm
-description: Build a bootable, unattended Windows 11 virtual machine on Linux with KVM/QEMU (OVMF UEFI, vTPM, RDP over host port-forward). Use when the user asks to install/create/set up a Windows 11 (or 10/11 LTSC) VM, virtualize Windows, make a Windows sandbox/测试机, or wants a Windows VM reachable by RDP. The user supplies the Windows ISO; this skill covers the rest end-to-end (unattended install, drivers, RDP, verification).
+description: Build and operate a Windows 11 virtual machine on Linux with KVM/QEMU (OVMF UEFI, vTPM, RDP port-forward, T3 agent channel). Use when the user asks to create/install/set up a Windows 11 (or 10/11 LTSC) VM or virtualize Windows, AND when the user asks to install software / run commands inside an existing Windows VM. Work inside a VM must be handed to the VM's own T3 agent over the T3 environment channel — never RDP, VNC or the QEMU console, those are the human user's channels.
 ---
 
-# 用 KVM/QEMU 制作 Windows 11 虚拟机
+# 用 KVM/QEMU 制作并使用 Windows 11 虚拟机
 
-一套**全自动**的流程：用户只提供 ISO，其余（分区、语言、账号、RDP、驱动）全部由无人应答文件完成，最后用真实的 RDP 认证来验收。
+先判断用户要哪一件事，走不同的段：
+
+| 用户说 | 走哪段 |
+|---|---|
+| "装 / 建 / 做一台 Windows 虚拟机"、给了 ISO | **A. 制作**（本文后半部分） |
+| "在虚拟机里装 X"、"在 win11 里跑 Y"、"客机里…"、"VM 里…" | **B. 使用已有虚拟机**（下一节 + `references/operating.md`） |
+
+**铁律：B 段里的一切执行都通过 T3 环境通道完成**（宿主 T3 → 客机 T3 的智能体去执行）。
+RDP / VNC / QEMU 控制台是**给人类用户**的通道，agent 一律不许占用——占用会把用户正在用的会话顶掉。
+
+## B. 使用已有虚拟机（客机里装东西 / 执行命令）
+
+> 详细版见 `references/operating.md`（含通道建立、验证、故障排查）。
+
+### B0. 先找虚拟机；找不到就停手
+
+```bash
+ls -d ~/vms/*/ 2>/dev/null
+ls ~/vms/*/start.sh ~/vms/*/*.qcow2 2>/dev/null
+```
+
+一台 VM = 一个目录，里面有 `start.sh` 和 `*.qcow2`。
+
+**如果一台都没有 → 明确回复用户「没有找到虚拟机」，然后结束本次操作。**
+不要猜路径、不要顺手新建一台、不要去下载 ISO——用户的需求是在已有机器上做事。
+
+### B1. 唯一的执行通道：T3 环境通道
+
+宿主 T3 把客机 T3 当成一个 **environment** 连起来，宿主就能把任务派给客机里的智能体去执行。
+
+通道参数放在每台 VM 目录的 `t3-env.json`（见 `templates/t3-env.json.tmpl`）：
+
+```json
+{ "environmentId": "87db39e2-...", "label": "WIN11-PRO", "guestT3Port": 3773, "hostPort": 13443 }
+```
+
+也可以用 `t3_environment_links` 列出已连接环境，按 `label` 找 `environmentId`。
+
+派活用 `delegate_task`：
+
+```
+target = {
+  environmentId: <客机的 environmentId>,
+  providerInstanceId: <目标环境提供的驱动，如 codex>,
+  model: <目标环境实际提供的模型 id，如 MiniMax-M3.1-Flash>,
+  projectId: <客机上的工程 id>          # 只跑命令时用客机默认工程
+}
+```
+
+> 模型名要用**目标环境**实际提供的（先跑 `orchestrator_capabilities`），别直接抄宿主自己的 `ccs-minimax-3/...`，会报"模型不可用"。
+
+task 正文模板（把用户原话完整转述进去）：
+
+```
+【Windows 11 客机】请在虚拟机里完成：<用户原始指令>
+要求：
+1. 先摸清环境（系统版本、是否有 winget / choco / PowerShell），再动手
+2. 只做用户要求的事；要改系统配置或装驱动，先说明
+3. 装完 / 跑完给出真实输出（版本号、路径、报错原文），不要只说"已完成"
+4. 需要管理员权限时用 PowerShell 的 Start-Process -Verb RunAs 或计划任务，不要依赖图形界面点确认
+5. 完成后回报：做了什么、结果、遗留问题
+```
+
+### B2. 通道不通时的自举（不要绕道图形界面）
+
+判定：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:<hostPort>/
+```
+
+返回 `000` = 客机的 T3 没有在 `0.0.0.0:<guestT3Port>` 上监听（T3 跨环境调用会先探这个地址，不通就直接失败、不重试）。
+
+修法，按优先级：
+
+1. **让用户做一次最小动作**（约 1 分钟；agent 不要自己去敲图形界面，那会顶掉用户的会话）
+   - 客机 T3 设置里打开「局域网访问 / Local network access」，然后重启 T3；**或**
+   - 客机管理员 PowerShell 一行：
+     ```powershell
+     netsh interface portproxy add v4tov4 listenport=3773 listenaddress=0.0.0.0 connectport=3773 connectaddress=127.0.0.1
+     ```
+   前提：宿主 QEMU 启动参数里有 `hostfwd=tcp:127.0.0.1:<hostPort>-:<guestT3Port>`。
+2. **长期方案**：客机里装 `qemu-guest-agent`，宿主用 QMP `guest-exec` 直接在客机执行命令——hypervisor 级通道，连 T3 都不依赖，更不碰图形会话。
+
+### B3. 绝对禁止
+
+- ❌ 用 xfreerdp / FreeRDP 自动化连进客机去执行操作
+- ❌ 用 VNC / QEMU 控制台敲键盘、点鼠标
+- ❌ 用 QEMU monitor `sendkey` 模拟输入
+- ❌ 宿主直接改客机磁盘镜像（除非关机离线改，且先问用户）
+- ✅ 图形界面只服务人类；agent 只走 **T3 环境通道**（或 QMP `guest-exec`）
+
+理由与症状见坑位 **#29–#34**。
+
+### B4. 宿主机侧的日常操作（不碰客机）
+
+| 动作 | 命令 |
+|---|---|
+| 启动 | `~/vms/<vm>/start.sh` |
+| 停止 | `~/vms/<vm>/stop.sh`（彻底停；没有看门狗、没有保活） |
+| 状态 | `~/vms/<vm>/status.sh` |
+| 截图 | `~/vms/<vm>/shot.sh`（QEMU monitor 截图，不影响会话） |
+| 人类入口 | RDP `127.0.0.1:13390`、VNC `127.0.0.1:5902`（端口从 `start.sh` 里读） |
+
+通道不通且用户暂时不方便做那一步时：**如实告诉用户需要他做哪一步**，不要偷偷改成 RDP/VNC 自动化。
+
+---
+
+## A. 制作一台 Windows 11 虚拟机
 
 ## 先问清楚（不要替用户猜）
 
@@ -107,7 +215,12 @@ docker run --rm --network host ubuntu:24.04 bash -c \
 - 需要给客户机设「不自动睡眠/休眠」的话，交给用户在虚拟机里自己设，不要用保活脚本代替
 
 ## 全部坑位
-见 `references/pitfalls.md`（**28 条**，含症状 / 原因 / 修法）。**建机前务必读一遍。**
+见 `references/pitfalls.md`（**34 条**，含症状 / 原因 / 修法）。
+- **建机前**通读一遍；
+- **在客机里动手前**至少读 #29–#34（通道与人类通道的边界）。
+
+## 操作已有虚拟机
+见 `references/operating.md`：怎么找 VM、怎么建通道、怎么派活、通道坏了怎么自举。
 
 ## 现成的脚本
 | 文件 | 用途 |
@@ -120,3 +233,5 @@ docker run --rm --network host ubuntu:24.04 bash -c \
 | `templates/answerkeys.py` | 自动按「否」应答 25H2 Setup 的「你确定要退出吗?」 |
 | `templates/verify-rdp.sh` | 用真实 RDP 认证验收密码（`exit status 0` = 对） |
 | `templates/shot.sh` | 通过 QEMU monitor 截图 |
+| `templates/t3-env.json.tmpl` | 通道登记：把客机的 environmentId / 端口写进 VM 目录，agent 才能派活 |
+| `references/operating.md` | **使用已有虚拟机**的完整方法（找机 → 建通道 → 派活 → 自举） |
