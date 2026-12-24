@@ -250,3 +250,13 @@ docker run --rm --network host ubuntu:24.04 bash -c \
 t3 environment link http://127.0.0.1:3774 --pairing-code <配对码> --access full-access
 ```
 这个转发要用**登录触发的计划任务**（普通用户没有开机触发的权限）；注意 exe 路径含括号时 `if (...)` 的 cmd 解析会出错，改用 `if exist "..."` 或直接用 PowerShell。
+
+### 36. 宿主临时 HTTP 服务随会话结束被杀，客机下载脚本 404/连不上
+**症状**：客机里 `iwr http://10.0.2.2:8080/xxx.ps1` 报「无法连接到远程服务器」；宿主上 `curl 127.0.0.1:8080` 也返回 000。
+**原因**：用 `nohup python3 -m http.server &` 在工具会话里起服务，进程随会话/进程组一起被回收。客机与宿主之间的 SLIRP 网络本身是好的（客机一直能访问宿主 `10.0.2.2:3773`）。
+**修法**：用 **systemd 用户单元**起，掉了会自动重启：
+```bash
+systemd-run --user --unit=t3fix-http --property=Restart=always \
+  --collect /usr/bin/python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/t3fix
+```
+另外：客机执行脚本前先在宿主 `curl` 一次确认 200；SLIRP 里客机访问宿主走 `10.0.2.2:<宿主端口>` → 宿主 `127.0.0.1:<同端口>`，所以宿主服务绑 `127.0.0.1` 即可，不必放开到 `0.0.0.0`。
