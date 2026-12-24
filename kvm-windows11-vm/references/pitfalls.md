@@ -273,3 +273,4 @@ Invoke-WebRequest http://10.0.2.2:8080/vc_redist.x64.exe -OutFile $env:TEMP\vc_r
 Start-Process $env:TEMP\vc_redist.x64.exe -ArgumentList '/install','/quiet','/norestart' -Verb RunAs -Wait
 ```
 UAC 弹窗点不掉时，用计划任务以最高权限跑同一条命令行。验证：`Test-Path C:\Windows\System32\vcruntime140_1.dll`。
+> 客机 agent 的会话**通常不是管理员**（`IsAdmin: False`），`-Verb RunAs` 会真的弹 UAC——要么请用户点一下确认（人就在 RDP 会话里），要么让 agent 改用「计划任务 + 最高权限」绕过 UAC。本次实测 `-Verb RunAs -Wait` 直接 ExitCode 0。
