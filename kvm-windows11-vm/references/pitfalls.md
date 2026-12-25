@@ -2,6 +2,8 @@
 
 每条格式：**症状 → 原因 → 修法**。建机前通读一遍，能省掉数小时返工。
 
+**目录**：A 无人应答文件（#1–#6）｜B 固件与引导（#7–#11）｜C 应答文件怎么送进去（#12–#13）｜D 版本与许可（#14–#16）｜E 验证与远程操作（#17–#20）｜F 脚本与运维（#21–#23）｜G Win11 25H2 新版 Setup UI（#24–#28）｜H 通道与人类通道（#29–#37）｜I Shell 脚本细节（#38）
+
 ---
 
 ## A. 无人应答文件（unattend）
@@ -200,7 +202,7 @@ docker run --rm --network host ubuntu:24.04 bash -c \
 
 ---
 
-## B. 通道与人类通道（用虚拟机时必读）
+## H. 通道与人类通道（用虚拟机时必读）
 
 ### 29. agent 用 RDP/VNC 进客机，会把用户正在用的会话顶掉 ⚠️ 最坑
 **症状**：用户抱怨"我这边动不动 RDP 就断了"、"你是不是把我挤下来了"；Remmina 反复掉线。
@@ -274,3 +276,29 @@ Start-Process $env:TEMP\vc_redist.x64.exe -ArgumentList '/install','/quiet','/no
 ```
 UAC 弹窗点不掉时，用计划任务以最高权限跑同一条命令行。验证：`Test-Path C:\Windows\System32\vcruntime140_1.dll`。
 > 客机 agent 的会话**通常不是管理员**（`IsAdmin: False`），`-Verb RunAs` 会真的弹 UAC——要么请用户点一下确认（人就在 RDP 会话里），要么让 agent 改用「计划任务 + 最高权限」绕过 UAC。本次实测 `-Verb RunAs -Wait` 直接 ExitCode 0。
+
+---
+
+## I. Shell 脚本细节（本 skill 实战踩到，2026-12-25 补）
+
+### 38. 反斜杠续行里夹注释 → 后续所有参数被吞掉 ⚠️ 最坑
+**症状**：`./start.sh` 之后 **QEMU 弹出 GTK 图形窗口**（以前是无头的）；`./start.sh` 也不返回（QEMU 挂在前台）；**Remmina 连不上**；VNC 控制台失效。
+**原因**：bash 先把 `\`+换行拼成一条**逻辑行**，再把 `#` 之后到逻辑行末尾全部当注释吃掉。写在续行中间的一行注释，会把**它后面所有 QEMU 参数一起吞掉**：
+
+```bash
+# 错：注释夹在续行中间
+  "${DEV[@]}" \
+  # 第四条 hostfwd：SMB
+  -netdev user,id=net0,... \
+  -display none -vnc 127.0.0.1:2 -daemonize
+```
+实际传给 QEMU 的参数只剩 `"${DEV[@]}"` 之前的那几个。被吞掉的典型是 `-netdev`/`-device e1000`（**虚拟机根本没网卡**）、`-display none`（弹窗）、`-vnc`（控制台没了）、`-daemonize`（挂前台）、`-monitor`/`-pidfile`（截图和 stop.sh 全废）。
+**修法**：注释**一律放在续行之外**（命令前单独一行，或移到文件头部的注释块）。改完用假 `qemu` 二进制 dry-run 验证参数没丢：
+
+```bash
+mkdir -p /tmp/fakebin
+printf '#!/bin/bash\nprintf "%%s\\n" "$@"\n' > /tmp/fakebin/qemu-system-x86_64
+chmod +x /tmp/fakebin/qemu-system-x86_64
+PATH=/tmp/fakebin:$PATH bash start.sh | grep -A1 -E '^-netdev$|^-display$|^-vnc$|^-daemonize$'
+```
+> 这类 bug 静默发生、只影响「加注释」这种 innocuous 的改动，很容易在改了半小时之后才发现参数全丢。**任何时候给 QEMU 命令加参数或加注释，都先 dry-run 一遍。**

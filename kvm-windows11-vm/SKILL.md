@@ -181,6 +181,7 @@ python3 templates/mkfloppy.py autounattend.xml answer.img
 - `-boot order=c`（磁盘优先），避免每次重启都去试 CD/PXE（见坑 #26）
 - **不要用 `exec` 启动 QEMU**（会吃掉后面的辅助脚本，见坑 #21）
 - 辅助应答脚本在 QEMU **之前**启动（见坑 #25）
+- **续行（`\`）之间不要夹注释行**，会吞掉后面所有 QEMU 参数（见坑 #38）；改完用假 qemu dry-run 验证一遍参数
 
 ### 5. 启动 + 处理 "Press any key to boot from CD"
 OVMF 引导 UEFI 光驱时会有约 2 秒的按键窗口，超时转入 PXE 导致装不了系统。
@@ -215,7 +216,7 @@ docker run --rm --network host ubuntu:24.04 bash -c \
 - 需要给客户机设「不自动睡眠/休眠」的话，交给用户在虚拟机里自己设，不要用保活脚本代替
 
 ## 全部坑位
-见 `references/pitfalls.md`（**37 条**，含症状 / 原因 / 修法）。
+见 `references/pitfalls.md`（**38 条**，含症状 / 原因 / 修法）。
 - **建机前**通读一遍；
 - **在客机里动手前**至少读 #29–#34（通道与人类通道的边界）。
 
