@@ -59,6 +59,10 @@ CC Switch 界面里「仓库」页签只看得到**你已登记并启用的那�
 - ❌ **禁止** 直接往 `~/.claude/skills/`、`~/.codex/skills/`、`~/.config/opencode/skills/`、`~/.agents/skills/` 写目录。
 - ❌ **禁止** `skills update` / `skills sync` 之类会改写已装 skill 的 CLI 命令。
 - ❌ **禁止** 代替用户下载、解压、写 `~/.cc-switch/skills/`、或改 cc-switch 的 SQLite。
+- ❌ **禁止** 把「核验过的候选」说成「你本地已经有」—— 报告里凡是写
+  **「你本地已经有 X」**，X 必须能在本地文件系统里查到（层 1 命中，或 `ls` 得到）。
+  实测踩过：为了核验下载了 `juliusbrussee/caveman`，结果在报告里写成
+  「ponytail/caveman 两批你本地已经并存」—— caveman **根本没装**，是纯误报。
 - ✅ 检索可以走任意只读渠道（`npx skills find` 也行，它不装东西）。
 - ✅ **装**由用户在 CC Switch 界面点「安装到」，这样它才进纳管、能更新、能卸载。
 
@@ -145,6 +149,46 @@ search_skills.py ponytail review audit --layer 1 --any
 主查询拿到的是**权威那一批**（安装量能排序、能看出官方 vs fork）；
 扩召只是补漏，结果要跟主查询交叉验证，不能单独当结论。
 
+### 第 0 层：先看你自己已加载的 skill（最便宜的一层）
+
+**在动手搜之前，先看本会话已经加载的 skill 清单** —— 它就在系统提示里，是现成的。
+
+这一层包含**三类** skill，其中有一类是脚本查不到的：
+
+| 类别 | 在哪 | 脚本能查到吗 |
+|---|---|---|
+| CC Switch 纳管的 | `~/.cc-switch/skills/` + 各 agent 目录 | ✅ 层 1 |
+| **agent 自带的内置 skill** | Claude Code 内置：`simplify`、`tdd`、`code-review`、`diagnosing-bugs`、`codebase-design`… | ❌ **不在文件系统里，在程序内部** |
+| 插件提供的 | 插件目录 | ❌ 同上 |
+
+实测踩过的坑：问「有什么 skill 能减少重复代码」，第一版测试**漏掉了 Claude Code 内置的
+`simplify`**（"Review the changed code for reuse, simplification, efficiency"）——
+它恰恰是最对题的那一个，而 CC Switch 的 DB 里根本没有它，层 1 搜 `simplify` 是零命中。
+
+所以：**先翻自己的 skill 清单**，把内置的那些对上号，再去搜全网补窟窿。
+
+### 核验：一次调用查清一个仓库
+
+选定候选后**不要自己写探针脚本**。用现成的：
+
+```bash
+python3 ~/.claude/skills/cc-switch-skill-finder/scripts/verify_skill.py <owner/repo> [--dirs d1,d2] [--read N]
+```
+
+一次给出：
+
+- 仓库档案：stars / watchers / forks / issues / license / 默认分支 / 最后推送
+- 仓库里**所有** SKILL.md 的路径 + name + description（含**同名出现在多个目录**的重复情况）
+- **正文里的跨文件引用，以及这些引用在仓库里到底存不存在**
+  —— `../other/SKILL.md` 会断链吗？`/some-command` 真的存在吗？
+- `hooks/` `commands/` `plugin.json` `marketplace.json` 清单
+  —— 这些**不会**被 CC Switch 装进来，要提前告诉用户会缺什么
+
+实测：`alinaqi/maggy` 的 `code-deduplication` 正文里提到的 `/audit-duplicates` 和
+`/update-code-index` **在仓库里根本不存在** —— 一次调用就看出来了，装完等于半残。
+
+> 目录多于 25 个的仓库只列路径，用 `--dirs` 指定要深入的那几个，避免几十次 HTTP。
+
 ### 关键词必须是英文
 
 skills.sh 索引的是 skill 的**英文** name + description。实测：
@@ -192,10 +236,15 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 
 1. **安装量** — 层 3 的 `installs`。优先 1K+；低于 100 的要打问号。
 2. **来源信誉** — `anthropics` / `vercel-labs` / `microsoft` 之类官方源优先。
-3. **GitHub stars** — 仓库 < 100 stars 的要警惕。查法：`curl -s https://api.github.com/repos/<owner>/<repo> | grep stargazers_count`。
+3. **GitHub stars** — 仓库 < 100 stars 的要警惕。**别拿 star 数当质量指标** ——
+   这个生态里 watcher/star 比普遍只有 0.2%~0.6%（`anthropics/skills` 0.61%、
+   `obra/superpowers` 0.35%），低是常态。有区分度的是 **skills.sh 的安装量**。
 4. **同名 fork** — skills.sh 同一个 skill 常有多个 fork（脚本标 `[同名fork]`），确认 `owner/repo` 是不是你要的那个，别装到 fork 上。
 5. **看源码** — 至少读一眼 SKILL.md，确认它真的会做用户要的事。
-6. **看仓库结构** — 一个仓库里可能藏着几十个脚本、hooks、plugin 清单。CC Switch 只装单个 skill 目录（`skills/<name>/`），**其余一概不会跟进来**。要提前告诉用户哪些功能会缺失（例如靠 `commands/*.toml` 实现的 slash 命令、靠 `hooks/` 实现的自动激活）。
+6. **看仓库结构 + 引用完整性** — 用 `scripts/verify_skill.py` 一次查齐：
+   仓库里所有 skill 目录（**含同名重复**）、`hooks/` `commands/` `plugin.json`
+   —— 这些**不会**被 CC Switch 装进来，要提前告诉用户哪些功能会缺失；
+   以及正文里的**跨文件引用到底存不存在**（`/audit-duplicates` 这类命令可能根本不存在）。
 
 ## 汇报格式
 
@@ -207,6 +256,9 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 |---|---|---|---|---|
 | `code-review` | mattpocock/skills | main | 1,051,574 | 双轴审代码（规范 + 需求） |
 | `tdd` | mattpocock/skills | main | — | 测试先行工作流 |
+
+「分支」和「本地已装/未装」现在由 `search_skills.py` 的层 3 直接给出（`--no-branch` 可关），
+不用自己再去 probe。
 
 ### 必答项 1：是一个还是一组
 
@@ -242,9 +294,15 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 > `ponytail-review` 和你已装的 `code-review`（mattpocock，105 万安装）功能直接撞，
 > 装了大概率用旧的。
 
+**再翻一遍第 0 层**（本会话已加载的 skill 清单）—— agent 内置的那些不在层 1 里，
+但同样算「你本地已经有」。例如 `simplify`（Claude Code 内置）就管「改动后回头查复用」。
+
 以及**风格冲突**：如果候选 skill 的设计哲学和本地已有的一套相反，也要说。
 例如 `ponytail` 主打「最小改动 / YAGNI / 删除优于新增」，而 mattpocock 那批偏
 「深度模块 / 严格 TDD / 流程完备」—— 两套倾向相反，装之前用户得知道会打架。
+
+> ⚠️ **只写查得到的**。「你本地已经有 X」里的 X 必须能在本地文件系统里查到。
+> 为了核验而下载的候选**不算已装** —— 这两类混起来会写出事实错误。
 
 ### 必答项 4：怎么装（交给用户）
 

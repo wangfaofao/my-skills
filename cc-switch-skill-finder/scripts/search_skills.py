@@ -161,6 +161,46 @@ def _query_skills_sh(query: str, limit: int) -> list[dict]:
     return data.get("skills", []) or []
 
 
+def _github_token() -> str | None:
+    """CC Switch 里配的 GitHub 令牌（有就用，能提额度）。"""
+    try:
+        data = json.loads(
+            (Path.home() / ".cc-switch" / "skill-repo-tokens.json").read_text(encoding="utf-8")
+        )
+        return (data.get("hosts", {}).get("github.com", {}) or {}).get("token") or None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def resolve_branches(sources: list[str]) -> dict[str, str]:
+    """查每个 owner/repo 的默认分支。skills.sh 的搜索结果不带分支，报告里要写。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    unique = sorted({s for s in sources if s.count("/") == 1})
+    if not unique:
+        return {}
+    token = _github_token()
+    headers = {"User-Agent": "skill-finder/1.0"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    def fetch(source: str) -> tuple[str, str]:
+        url = f"https://api.github.com/repos/{source}"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return source, data.get("default_branch") or "main"
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+            return source, "?"
+
+    out: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for source, branch in pool.map(fetch, unique):
+            out[source] = branch
+    return out
+
+
 def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
     """全网：skills.sh 公共索引（Algolia 全文）。只读 GET。
 
@@ -191,6 +231,7 @@ def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
                 "description": "",  # skills.sh 搜索结果不带描述
                 "installed": False,
                 "duplicate": bool(sk.get("isDuplicate")),
+                "branch": None,
             }
         )
     return out
@@ -220,9 +261,10 @@ def print_table(results: list[dict], width: int = 90) -> None:
         print(f"\n=== {LAYER_NAMES[layer]}（{len(rows)} 条）")
         for r in rows:
             installs = f"{r['installs']:,}" if isinstance(r.get("installs"), int) else "-"
+            branch = r.get("branch") or ""
             flag = " [已装]" if r.get("installed") else ""
             dup = " [同名fork]" if r.get("duplicate") else ""
-            print(f"  {r['name']:<28} {r['source']:<32} {installs:>10}{flag}{dup}")
+            print(f"  {r['name']:<28} {r['source']:<32} {branch:<8} {installs:>10}{flag}{dup}")
             if r.get("description"):
                 print(f"      {_clip(r['description'], width)}")
 
@@ -236,6 +278,8 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--any", action="store_true",
                     help="OR 模式：任一关键词命中即可（默认 AND，全词命中）")
+    ap.add_argument("--no-branch", action="store_true",
+                    help="层 3 不查默认分支（省 GitHub API 调用）")
     args = ap.parse_args()
 
     global ANY_MODE
@@ -254,6 +298,24 @@ def main() -> int:
         results += search_repos(keywords)
     if 3 in layers:
         results += search_skills_sh(keywords, max(1, min(args.limit, 200)))
+
+    # 层 3 补两列：默认分支（skills.sh 不给）+ 本地是否已装
+    layer3 = [r for r in results if r["layer"] == 3]
+    if layer3:
+        managed = set()
+        if DB_PATH.is_file():
+            try:
+                con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
+                managed = {d for (d,) in con.execute("SELECT directory FROM skills")}
+                con.close()
+            except sqlite3.Error:
+                managed = set()
+        for r in layer3:
+            r["installed"] = r["name"] in managed
+        if not args.no_branch:
+            branches = resolve_branches([r["source"] for r in layer3])
+            for r in layer3:
+                r["branch"] = branches.get(r["source"])
 
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))

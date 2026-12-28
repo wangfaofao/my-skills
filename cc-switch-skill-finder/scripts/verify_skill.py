@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""一次调用把一个 skill 仓库核验清楚。
+
+CC Switch 的「质量核验」那一步要求：读 SKILL.md、看仓库结构、核安装量与 star。
+agent 自己写探针脚本干这些事，一次测试里能写出几十次。这里一次调用全给齐：
+
+  - 仓库档案：stars / watchers / forks / license / 默认分支 / 最后推送
+  - 仓库里**所有** SKILL.md 的路径、name、description 首行
+  - **同名 skill 出现在多个目录**的情况（`skills/x` 与 `.openclaw/skills/x`）
+  - 每个 skill 正文里的**跨文件引用**，以及这些引用**在仓库里到底存不存在**
+    （`../other/SKILL.md` 会断链吗？`/some-command` 真的存在吗？）
+  - hooks / commands / plugin.json / marketplace.json 清单
+    —— 这些**不会**被 CC Switch 装进来（它只取单个 skill 目录）
+
+用法:
+    python3 verify_skill.py <owner/repo> [选项]
+
+选项:
+    --dirs d1,d2     只深入这几个仓库内相对目录（默认：所有含 SKILL.md 的目录）
+    --read N         每个 SKILL.md 读前 N 行正文（默认 0，只出 description）
+    --no-body        不读正文，只出目录结构与档案
+
+例:
+    python3 verify_skill.py alinaqi/maggy --read 40
+    python3 verify_skill.py kucherenko/jscpd --dirs skills/jscpd,skills/dry-refactoring --read 60
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+TOKEN_FILE = HOME / ".cc-switch" / "skill-repo-tokens.json"
+API = "https://api.github.com"
+RAW = "https://raw.githubusercontent.com"
+
+# SKILL.md 正文里可能出现的引用形态
+REF_SIBLING = re.compile(r"\.\./([A-Za-z0-9_.-]+)/SKILL\.md")
+# 斜杠命令只认两种明确形态：反引号包住的，或动词后紧跟的。
+# 这样就不会把 src/utils/dates.ts 这类路径当成命令。
+REF_CMD_TICK = re.compile(r"`/([a-z][a-z0-9-]{2,})`")
+REF_CMD_VERB = re.compile(
+    r"(?:Run|run|Use|use|Type|type|Execute|execute|Invoke|invoke|运行|执行|调用)"
+    r"\s+/([a-z][a-z0-9-]{2,})"
+)
+# 目录里带斜杠的路径形态也要能查到（commands/x.toml 或 skills/x/）
+CMD_PATHS = ("commands/", "skills/", ".claude-plugin/", ".openclaw/")
+
+
+def token() -> str | None:
+    try:
+        data = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
+        return (data.get("hosts", {}).get("github.com", {}) or {}).get("token") or None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def api_json(url: str) -> dict | list | None:
+    req = urllib.request.Request(url, headers={"User-Agent": "skill-finder/1.0"})
+    tk = token()
+    if tk:
+        req.add_header("Authorization", f"Bearer {tk}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        print(f"[!] HTTP {exc.code}  {url}", file=sys.stderr)
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        print(f"[!] 请求失败 {url}：{exc}", file=sys.stderr)
+    return None
+
+
+def raw_text(owner: str, repo: str, branch: str, path: str) -> str:
+    url = f"{RAW}/{owner}/{repo}/{branch}/{path}"
+    req = urllib.request.Request(url, headers={"User-Agent": "skill-finder/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+        return ""
+
+
+def frontmatter(text: str) -> tuple[str, str]:
+    m = re.match(r"^---\s*\n(.*?)\n---", text, re.S)
+    if not m:
+        return "", ""
+    fm = m.group(1)
+    name, desc = "", ""
+    lines = fm.splitlines()
+    i = 0
+    while i < len(lines):
+        km = re.match(r"^name:\s*(.*)$", lines[i])
+        if km and not name:
+            name = km.group(1).strip().strip("\"'")
+        dm = re.match(r"^description:\s*(.*)$", lines[i])
+        if dm and not desc:
+            raw = dm.group(1).strip()
+            if raw in (">", "|", ">-", "|-"):
+                parts = []
+                i += 1
+                while i < len(lines) and lines[i][:1] in (" ", "\t"):
+                    parts.append(lines[i].strip())
+                    i += 1
+                desc = " ".join(p for p in parts if p)
+                continue
+            desc = raw.strip("\"'")
+        i += 1
+    return name, desc
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="一次核验一个 skill 仓库")
+    ap.add_argument("repo", help="owner/name")
+    ap.add_argument("--dirs", default="", help="只深入这几个仓库内相对目录（逗号分隔）")
+    ap.add_argument("--read", type=int, default=0, help="每个 SKILL.md 读前 N 行正文")
+    ap.add_argument("--no-body", action="store_true", help="不读正文")
+    args = ap.parse_args()
+
+    if "/" not in args.repo:
+        print("仓库要写成 owner/name", file=sys.stderr)
+        return 2
+    owner, repo = args.repo.split("/", 1)
+
+    meta = api_json(f"{API}/repos/{owner}/{repo}")
+    if not isinstance(meta, dict):
+        print(f"拿不到仓库 {owner}/{repo}", file=sys.stderr)
+        return 1
+    branch = meta.get("default_branch") or "main"
+    lic = (meta.get("license") or {}).get("spdx_id")
+
+    print(f"仓库   {owner}/{repo}   分支 {branch}")
+    print(f"       stars {meta.get('stargazers_count')}  watchers {meta.get('subscribers_count')}"
+          f"  forks {meta.get('forks_count')}  issues {meta.get('open_issues_count')}")
+    print(f"       license {lic}  最后推送 {(meta.get('pushed_at') or '')[:10]}"
+          f"  创建 {(meta.get('created_at') or '')[:10]}")
+    print(f"       {meta.get('description') or ''}")
+    print()
+
+    tree = api_json(f"{API}/repos/{owner}/{repo}/git/trees/{branch}?recursive=1")
+    paths = [t["path"] for t in (tree or {}).get("tree", []) if t.get("type") == "blob"] \
+        if isinstance(tree, dict) else []
+    if not paths:
+        print("[!] 拿不到文件树", file=sys.stderr)
+        return 1
+
+    skill_files = [p for p in paths if p.endswith("SKILL.md")]
+    dirs = set()
+    for p in skill_files:
+        parts = p.split("/")
+        if len(parts) >= 2:
+            dirs.add("/".join(parts[:-1]))
+
+    # 非 skill 附属物 —— CC Switch 只取单个 skill 目录，这些都不会跟进来
+    extras = {
+        "hooks/": [p for p in paths if p.startswith("hooks/")],
+        "commands/": [p for p in paths if p.startswith("commands/")],
+        "plugin 清单": [p for p in paths if p.endswith("plugin.json") or p.endswith("marketplace.json")],
+    }
+    print("=== 仓库附属物（★ CC Switch 只装单个 skill 目录，这些一概不会跟进来）")
+    for label, items in extras.items():
+        if items:
+            sample = ", ".join(items[:4]) + (" …" if len(items) > 4 else "")
+            print(f"    {label:<12} {len(items)} 个   {sample}")
+    if not any(extras.values()):
+        print("    无")
+    print()
+
+    print(f"=== 仓库里的 skill（{len(dirs)} 个目录）")
+    by_name: dict[str, list[str]] = {}
+    rows = []
+
+    # 目录多的时候不逐个拉正文（一次 HTTP 一个文件，太慢），只列路径。
+    want_dirs = [d.strip() for d in args.dirs.split(",") if d.strip()]
+    deep = bool(want_dirs) or not args.no_body
+    if deep and not want_dirs and len(dirs) > 25:
+        deep = False
+        print("    （目录多于 25 个，只列路径；用 --dirs 指定要深入的几个）")
+
+    targets_for_body = want_dirs or sorted(dirs)
+    bodies: dict[str, str] = {}
+    if deep:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def fetch(d: str) -> tuple[str, str]:
+            return d, raw_text(owner, repo, branch, f"{d}/SKILL.md")
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for d, txt in pool.map(fetch, targets_for_body):
+                bodies[d] = txt
+
+    for d in sorted(dirs):
+        name, desc = ("", "")
+        if deep and d in bodies and bodies[d]:
+            name, desc = frontmatter(bodies[d])
+        by_name.setdefault(name or d.split("/")[-1], []).append(d)
+        rows.append((d, name, desc, f"{d}/SKILL.md"))
+    for d, name, desc, sm in rows:
+        dup = len(by_name.get(name or d.split("/")[-1], [])) > 1
+        print(f"    {d}" + ("   ⚠️同名重复" if dup else ""))
+        if name:
+            print(f"        name={name}")
+        if desc:
+            print(f"        {desc[:150]}")
+    print()
+
+    # 只深入用户点名的目录
+    targets = [r for r in rows if not want_dirs or r[0] in set(want_dirs)]
+    if deep and targets:
+        print("=== 正文引用检查（★ 跨文件引用会不会断链）")
+        all_dirs = {d.split("/")[-1] for d in dirs}
+        real_cmds = {p[len("commands/"):-len(".toml")] for p in paths
+                     if p.startswith("commands/") and p.endswith(".toml")}
+        for d, name, desc, sm in targets:
+            txt = bodies.get(d) or raw_text(owner, repo, branch, sm)
+            if not txt:
+                continue
+            body = "\n".join(txt.splitlines()[: max(args.read, 400)])
+            sibs = set(REF_SIBLING.findall(body))
+            cmds = set(REF_CMD_TICK.findall(body)) | set(REF_CMD_VERB.findall(body))
+            missing_sib = sorted(s for s in sibs if s not in all_dirs)
+            missing_cmd = sorted(c for c in cmds if c not in real_cmds)
+            if not sibs and not cmds:
+                continue
+            print(f"    {d}")
+            if sibs:
+                ok = "✅ 都在" if not missing_sib else f"❌ 缺 {missing_sib}"
+                print(f"        引用同级 skill: {sorted(sibs)}  {ok}")
+            if cmds:
+                hit = sorted(c for c in cmds if c in real_cmds)
+                miss = sorted(c for c in cmds if c not in real_cmds)
+                print(f"        引用斜杠命令: {hit or '—'}"
+                      + (f"   ⚠️ 不存在: {miss}" if miss else ""))
+        print()
+
+    if args.read:
+        print("=== 正文节选")
+        for d, name, desc, sm in targets:
+            txt = bodies.get(d) or raw_text(owner, repo, branch, sm)
+            if not txt:
+                continue
+            lines = txt.splitlines()
+            print(f"--- {d}  （共 {len(lines)} 行）")
+            for line in lines[: args.read]:
+                print("   ", line)
+            print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
