@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""只读检索三层 skill 库。
+
+层 1  本地已装        CC Switch SQLite（~/.cc-switch/cc-switch.db 的 skills 表）
+层 2  已登记仓库      CC Switch 仓库 catalog（~/.cc-switch/skill-discovery-cache.json）
+层 3  全网            skills.sh 公共索引（https://skills.sh/api/search）
+
+本脚本**只读**，不安装、不写任何文件。层 3 只发 GET 请求。
+
+用法:
+    python3 search_skills.py <kw1> [kw2 ...] [--limit N] [--layer 1|2|3] [--json]
+
+例:
+    python3 search_skills.py code review --limit 10
+    python3 search_skills.py deploy kubernetes --layer 3 --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+DB_PATH = HOME / ".cc-switch" / "cc-switch.db"
+CACHE_PATH = HOME / ".cc-switch" / "skill-discovery-cache.json"
+SKILLS_SH = "https://skills.sh/api/search"
+TIMEOUT = 15
+
+
+def _norm(text: str) -> str:
+    return (text or "").lower()
+
+
+def _hit(blob: str, keywords: list[str]) -> bool:
+    """关键词命中判定：全部关键词都出现才算命中（AND），避免宽泛词拉进一堆无关结果。"""
+    return all(k in blob for k in keywords)
+
+
+def _clip(text: str, width: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+# --------------------------------------------------------------------------- 层 1
+
+
+def search_installed(keywords: list[str]) -> list[dict]:
+    """本地已装：CC Switch SQLite。只读连接。"""
+    if not DB_PATH.is_file():
+        return []
+    out = []
+    try:
+        uri = f"file:{DB_PATH}?mode=ro"
+        con = sqlite3.connect(uri, uri=True, timeout=5)
+    except sqlite3.Error as exc:
+        print(f"[层1] 打开数据库失败：{exc}", file=sys.stderr)
+        return []
+    try:
+        rows = con.execute(
+            "SELECT name, description, repo_owner, repo_name, id, enabled_claude "
+            "FROM skills"
+        ).fetchall()
+    except sqlite3.Error as exc:
+        print(f"[层1] 查询失败：{exc}", file=sys.stderr)
+        return []
+    finally:
+        con.close()
+
+    for name, desc, owner, repo, sid, enabled in rows:
+        blob = _norm(f"{name} {desc}")
+        if not _hit(blob, keywords):
+            continue
+        source = f"{owner}/{repo}" if owner and repo else "本地"
+        apps = []
+        if enabled:
+            apps.append("claude")
+        out.append(
+            {
+                "layer": 1,
+                "name": name or sid,
+                "source": source,
+                "installs": None,
+                "description": desc or "",
+                "installed": True,
+            }
+        )
+    return out
+
+
+# --------------------------------------------------------------------------- 层 2
+
+
+def search_repos(keywords: list[str]) -> list[dict]:
+    """已登记仓库的 catalog：CC Switch 扫过的仓库，发现结果缓存在本地。"""
+    if not CACHE_PATH.is_file():
+        return []
+    try:
+        entries = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[层2] 读取 catalog 缓存失败：{exc}", file=sys.stderr)
+        return []
+
+    out = []
+    for entry in entries:
+        owner = entry.get("owner", "?")
+        repo = entry.get("name", "?")
+        for sk in entry.get("skills", []) or []:
+            name = sk.get("name", "")
+            desc = sk.get("description", "")
+            if not _hit(_norm(f"{name} {desc}"), keywords):
+                continue
+            out.append(
+                {
+                    "layer": 2,
+                    "name": name,
+                    "source": f"{owner}/{repo}",
+                    "installs": None,
+                    "description": desc,
+                    "installed": False,
+                }
+            )
+    return out
+
+
+# --------------------------------------------------------------------------- 层 3
+
+
+def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
+    """全网：skills.sh 公共索引（Algolia 全文）。只读 GET。"""
+    query = " ".join(keywords)
+    params = urllib.parse.urlencode({"q": query, "limit": limit})
+    url = f"{SKILLS_SH}?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": "skill-finder/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        print(f"[层3] skills.sh 返回 {exc.code}", file=sys.stderr)
+        return []
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        print(f"[层3] 访问 skills.sh 失败：{exc}", file=sys.stderr)
+        return []
+
+    out = []
+    seen = set()
+    for sk in data.get("skills", []) or []:
+        sid = sk.get("id") or ""
+        if sid in seen:
+            continue
+        seen.add(sid)
+        source = sk.get("source", "")
+        out.append(
+            {
+                "layer": 3,
+                "name": sk.get("skillId") or sk.get("name", ""),
+                "source": source,
+                "installs": sk.get("installs"),
+                "description": "",  # skills.sh 搜索结果不带描述
+                "installed": False,
+                "duplicate": bool(sk.get("isDuplicate")),
+            }
+        )
+    return out
+
+
+# --------------------------------------------------------------------------- 输出
+
+
+LAYER_NAMES = {1: "层1 本地已装", 2: "层2 已登记仓库", 3: "层3 全网 skills.sh"}
+
+
+def print_table(results: list[dict], width: int = 90) -> None:
+    by_layer: dict[int, list[dict]] = {}
+    for r in results:
+        by_layer.setdefault(r["layer"], []).append(r)
+
+    for layer in sorted(by_layer):
+        rows = by_layer[layer]
+        print(f"\n=== {LAYER_NAMES[layer]}（{len(rows)} 条）")
+        for r in rows:
+            installs = f"{r['installs']:,}" if isinstance(r.get("installs"), int) else "-"
+            flag = " [已装]" if r.get("installed") else ""
+            dup = " [同名fork]" if r.get("duplicate") else ""
+            print(f"  {r['name']:<28} {r['source']:<32} {installs:>10}{flag}{dup}")
+            if r.get("description"):
+                print(f"      {_clip(r['description'], width)}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="三层 skill 只读检索")
+    ap.add_argument("keywords", nargs="+", help="英文关键词（空格分隔视为一个组合查询）")
+    ap.add_argument("--limit", type=int, default=20, help="层 3 返回条数（默认 20）")
+    ap.add_argument("--layer", type=int, choices=[1, 2, 3], action="append",
+                    help="只查指定层，可重复（默认全查）")
+    ap.add_argument("--json", action="store_true", help="输出 JSON")
+    args = ap.parse_args()
+
+    keywords = [k.lower() for k in args.keywords if k.strip()]
+    if not keywords:
+        print("至少给一个关键词", file=sys.stderr)
+        return 2
+
+    layers = set(args.layer or [1, 2, 3])
+    results: list[dict] = []
+    if 1 in layers:
+        results += search_installed(keywords)
+    if 2 in layers:
+        results += search_repos(keywords)
+    if 3 in layers:
+        results += search_skills_sh(keywords, max(1, min(args.limit, 200)))
+
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+    else:
+        print(f"关键词：{' '.join(keywords)}")
+        if not results:
+            print("\n三层都没有命中。换关键词再试（记得用英文）。")
+        else:
+            print_table(results)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
