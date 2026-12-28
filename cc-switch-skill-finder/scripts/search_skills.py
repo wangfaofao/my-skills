@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""只读检索三层 skill 库。
+"""只读检索 skill 库。
 
+层 3  全网            skills.sh 公共索引（https://skills.sh/api/search）  ← 主路径
 层 1  本地已装        CC Switch SQLite（~/.cc-switch/cc-switch.db 的 skills 表）
 层 2  已登记仓库      CC Switch 仓库 catalog（~/.cc-switch/skill-discovery-cache.json）
-层 3  全网            skills.sh 公共索引（https://skills.sh/api/search）
+
+层 3 与 CC Switch 界面「skills.sh」页签是**同一个索引、同一份数据**；
+只有层 3 有安装量，是判断质量的主要依据。
 
 本脚本**只读**，不安装、不写任何文件。层 3 只发 GET 请求。
 
@@ -173,7 +176,13 @@ def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
 # --------------------------------------------------------------------------- 输出
 
 
-LAYER_NAMES = {1: "层1 本地已装", 2: "层2 已登记仓库", 3: "层3 全网 skills.sh"}
+LAYER_NAMES = {
+    3: "全网 skills.sh（主路径 · 与 CC Switch「skills.sh」页签同一索引）",
+    1: "本地已装（CC Switch 纳管中）",
+    2: "已登记仓库（CC Switch「仓库」页签）",
+}
+# 展示顺序：全网在前，本地其次 —— 本地命中说明不用装
+DISPLAY_ORDER = [3, 1, 2]
 
 
 def print_table(results: list[dict], width: int = 90) -> None:
@@ -181,8 +190,10 @@ def print_table(results: list[dict], width: int = 90) -> None:
     for r in results:
         by_layer.setdefault(r["layer"], []).append(r)
 
-    for layer in sorted(by_layer):
-        rows = by_layer[layer]
+    for layer in DISPLAY_ORDER:
+        rows = by_layer.get(layer)
+        if not rows:
+            continue
         print(f"\n=== {LAYER_NAMES[layer]}（{len(rows)} 条）")
         for r in rows:
             installs = f"{r['installs']:,}" if isinstance(r.get("installs"), int) else "-"
@@ -194,7 +205,7 @@ def print_table(results: list[dict], width: int = 90) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="三层 skill 只读检索")
+    ap = argparse.ArgumentParser(description="skill 只读检索：全网 skills.sh + 本地已装 + 已登记仓库")
     ap.add_argument("keywords", nargs="+", help="英文关键词（空格分隔视为一个组合查询）")
     ap.add_argument("--limit", type=int, default=20, help="层 3 返回条数（默认 20）")
     ap.add_argument("--layer", type=int, choices=[1, 2, 3], action="append",
@@ -221,7 +232,7 @@ def main() -> int:
     else:
         print(f"关键词：{' '.join(keywords)}")
         if not results:
-            print("\n三层都没有命中。换关键词再试（记得用英文）。")
+            print("\n全网、本地都没有命中。换关键词再试（记得用英文）。")
         else:
             print_table(results)
     return 0
