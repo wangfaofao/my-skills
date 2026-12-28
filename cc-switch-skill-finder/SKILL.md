@@ -1,11 +1,26 @@
 ---
 name: cc-switch-skill-finder
-description: Find and install agent skills from the whole internet via CC Switch's skills.sh channel when the user describes a capability or workflow without naming a skill ("有没有能做 X 的 skill"、"我想做 Y"、"有现成的工具能…吗"). Searches the skills.sh public index first, then the locally installed CC Switch library and the repos CC Switch has registered, and translates Chinese requirements into English search keywords. Use when the user asks to find or install a skill, asks whether an installable skill exists for a task, or expresses interest in extending agent capabilities with skills. Skip ordinary how-to questions that need no new capability.
+description: Find agent skills across the whole internet via CC Switch's skills.sh index when the user describes a capability or workflow without naming a skill ("有没有能做 X 的 skill"、"我想做 Y"、"有现成的工具能…吗"). Searches the skills.sh public index first, then the locally installed CC Switch library and the repos CC Switch has registered, and translates Chinese requirements into English search keywords. Reports each candidate's skill name, source repository, whether it is a single skill or a bundle, and which one is the entry point. Use when the user asks to find a skill or asks whether an installable skill exists for a task. Skip ordinary how-to questions that need no new capability.
 ---
 
-# 全网找 Skill / 经 CC Switch 装 Skill
+# 全网找 Skill
 
-用户给的是**需求**，不是 skill 名字。本 skill 负责把需求变成英文关键词、**全网检索**、给出可安装清单。
+用户给的是**需求**，不是 skill 名字。本 skill 负责把需求变成英文关键词、**全网检索**、
+给出可安装清单和一份**汇报**。
+
+## 职责边界：只检索 + 汇报，不安装
+
+**这个 skill 到「给出一份报告」为止。安装由用户在 CC Switch 界面自己完成。**
+
+产出物是一份报告，包含：
+
+- Skill 名称
+- 来源仓库（owner/repo + 分支）
+- **是一个单体还是一组**，一组的话列出全部成员
+- **入口 skill 是哪个**（一组里哪个是主入口）
+- 安装量、与本地已装的重叠情况
+
+不产出：下载、解压、写文件、改数据库、代替用户点按钮。
 
 ## 何时用 / 何时不用
 
@@ -24,7 +39,11 @@ CC Switch 界面里「仓库」页签只看得到**你已登记并启用的那�
         └─────────────────────────────┘
                       ↓ 命中
         ┌─────────────────────────────┐
-        │ CC Switch「skills.sh」页签    │  ← 同一个结果，装它
+        │ 本 skill 出报告              │  ← 名称 / 仓库 / 单体还是一组 / 入口
+        └─────────────────────────────┘
+                      ↓
+        ┌─────────────────────────────┐
+        │ 用户在 CC Switch 界面自己装   │  「skills.sh」页签搜 → 点「安装到」
         └─────────────────────────────┘
                       ↓
               ~/.cc-switch/skills/ 纳管
@@ -39,6 +58,7 @@ CC Switch 界面里「仓库」页签只看得到**你已登记并启用的那�
 - ❌ **禁止** `npx skills add` / `npm i -g skills` —— 落到 `~/.agents/skills/`，CC Switch 不认、界面里看不到、卸不掉，会变成孤儿。历史上有 88 个这种孤儿被清理过。
 - ❌ **禁止** 直接往 `~/.claude/skills/`、`~/.codex/skills/`、`~/.config/opencode/skills/`、`~/.agents/skills/` 写目录。
 - ❌ **禁止** `skills update` / `skills sync` 之类会改写已装 skill 的 CLI 命令。
+- ❌ **禁止** 代替用户下载、解压、写 `~/.cc-switch/skills/`、或改 cc-switch 的 SQLite。
 - ✅ 检索可以走任意只读渠道（`npx skills find` 也行，它不装东西）。
 - ✅ **装**由用户在 CC Switch 界面点「安装到」，这样它才进纳管、能更新、能卸载。
 
@@ -177,31 +197,45 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 5. **看源码** — 至少读一眼 SKILL.md，确认它真的会做用户要的事。
 6. **看仓库结构** — 一个仓库里可能藏着几十个脚本、hooks、plugin 清单。CC Switch 只装单个 skill 目录（`skills/<name>/`），**其余一概不会跟进来**。要提前告诉用户哪些功能会缺失（例如靠 `commands/*.toml` 实现的 slash 命令、靠 `hooks/` 实现的自动激活）。
 
-## 输出格式
+## 汇报格式
 
-给用户一张表，然后问装不装：
+报告要回答四件事：**叫什么、从哪来、是一个还是一组、入口是哪个**。然后才是取舍建议。
 
-| Skill | 来源 | 安装量 | 干什么 |
-|---|---|---|---|
-| `code-review` | mattpocock/skills | 1,051,574 | 双轴审代码（规范 + 需求） |
-| `tdd` | mattpocock/skills | — | 测试先行工作流 |
+### 主体：候选表
 
-要同时说明：**装到哪个应用**（CC Switch 里勾），以及装完怎么启用。
+| Skill | 来源仓库 | 分支 | 安装量 | 干什么 |
+|---|---|---|---|---|
+| `code-review` | mattpocock/skills | main | 1,051,574 | 双轴审代码（规范 + 需求） |
+| `tdd` | mattpocock/skills | main | — | 测试先行工作流 |
 
-别把 20 条搜索结果原样倒给用户。**筛到 3–5 条**再给，每条说清「干什么」和「为什么推荐它」。
-
-### 先说清「一个」还是「一组」
+### 必答项 1：是一个还是一组
 
 **同一个 `owner/repo` 在结果里出现多条 —— 那是一组，不是一个。** 必须明说，
 否则用户会以为装一个就够了：
 
-> ponytail 是一组，**7 个 skill**（`ponytail` / `ponytail-review` / `ponytail-audit` /
-> `ponytail-debt` / `ponytail-help` / `ponytail-gain` / `ponytail-task-to-pr`），
-> 在 CC Switch 里要**逐个装**。
+> ponytail 是一组，**7 个 skill**，来源 `dietrichgebert/ponytail`（分支 `main`）：
+> `ponytail` / `ponytail-review` / `ponytail-audit` / `ponytail-debt` /
+> `ponytail-help` / `ponytail-gain` / `ponytail-task-to-pr`。
+> 在 CC Switch 里要**逐个装**（一次装一个）。
 
-同时要给出**建议装哪几个** —— 通常是「核心那一个」加上「本地没有替代品的」。
+单体就直说「这是一个单体 skill」。
 
-### 别忘了报「和本地重复的」
+### 必答项 2：入口 skill 是哪个
+
+一组里通常有一个是**主入口** —— 装它就等于装了这套东西的核心。判断依据（按可靠度）：
+
+1. 名字与仓库同名（`ponytail` 仓库的 `ponytail`）—— 入口惯例
+2. description 里出现「mode」「levels」「核心」「use on any … task」这类**全量适用**的措辞，
+   而其它成员是「review this」「audit that」这种**具体动作**
+3. 仓库根目录的 `plugin.json` / `marketplace.json` 里指向的那个
+4. 同组里安装量最高、且描述最宽泛的那个
+
+报告里直接点名：
+
+> **入口 skill：`ponytail`**（同名的那个，装它就拿到核心行为）。
+> 其余 6 个是它的配套，按需单独装。
+
+### 必答项 3：与本地的重叠
 
 本地已装的功能与候选重叠时，**必须点名**（层 1 用 `--any` 扫）：
 
@@ -211,6 +245,29 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 以及**风格冲突**：如果候选 skill 的设计哲学和本地已有的一套相反，也要说。
 例如 `ponytail` 主打「最小改动 / YAGNI / 删除优于新增」，而 mattpocock 那批偏
 「深度模块 / 严格 TDD / 流程完备」—— 两套倾向相反，装之前用户得知道会打架。
+
+### 必答项 4：怎么装（交给用户）
+
+给出**用户自己在 CC Switch 里操作的路径**，不要代劳：
+
+```
+cc-switch → Skills → 「skills.sh」页签 → 搜索框输入 <关键词> → 回车
+  → 找到 <owner>/<repo>/<skill> → 点「安装到：…」→ 勾应用 → 确定
+```
+
+同时提醒：
+
+- **走「skills.sh」页签，别走「仓库」页签** —— 后者要先手动添加仓库，
+  而有些仓库带重复副本目录（`skills/x` 和 `.openclaw/skills/x` 各一份），
+  列表里会出现同名重复，容易装错。
+- 装完**仓库不会自动登记进「管理技能仓库」**（安装路径不调 `save_skill_repo`），
+  其它机器想重装得手动「添加技能仓库」一次。
+- 只装单目录，`commands/`、`hooks/`、`scripts/` 都不会跟进来 —— 哪些功能会缺失要说明。
+
+### 篇幅
+
+别把 20 条搜索结果原样倒给用户。**筛到 3–5 条**再给，每条说清「干什么」和「为什么推荐它」。
+最后问一句「要装哪几个」即可 —— 决定权在用户。
 
 ## 找不到时
 
