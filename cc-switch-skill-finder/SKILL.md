@@ -34,9 +34,15 @@ CC Switch 界面里「仓库」页签只看得到**你已登记并启用的那�
 
 **检索随便，装的动作只在 CC Switch 里做，agent 不代劳。**
 
+**这条对所有 agent 生效** —— 无论当前跑在 Claude Code / Codex / OpenCode / Antigravity / T3 Code / 任何未来接进来的 provider，无论主 agent 还是子 agent。
+
 - ❌ **禁止** `npx skills add` / `npm i -g skills` —— 落到 `~/.agents/skills/`，CC Switch 不认、界面里看不到、卸不掉，会变成孤儿。历史上有 88 个这种孤儿被清理过。
-- ❌ **禁止** 直接往 `~/.claude/skills/`、`~/.agents/skills/` 写目录。
-- ✅ 检索可以走任意只读渠道；**装**由用户在 CC Switch 界面点「安装到」。
+- ❌ **禁止** 直接往 `~/.claude/skills/`、`~/.codex/skills/`、`~/.config/opencode/skills/`、`~/.agents/skills/` 写目录。
+- ❌ **禁止** `skills update` / `skills sync` 之类会改写已装 skill 的 CLI 命令。
+- ✅ 检索可以走任意只读渠道（`npx skills find` 也行，它不装东西）。
+- ✅ **装**由用户在 CC Switch 界面点「安装到」，这样它才进纳管、能更新、能卸载。
+
+**为什么必须走界面**：CC Switch 的主副本在 `~/.cc-switch/skills/`，各 agent 目录里是指向它的软链。只有从界面装，才会同时建好实体、软链、DB 记录和启用开关。绕过界面装出来的 skill 永远处于「文件存在但没人管」的状态。
 
 CC Switch 界面（Skills 页面顶部平铺页签）：
 
