@@ -72,6 +72,17 @@ python3 ~/.claude/skills/cc-switch-skill-finder/scripts/search_skills.py <kw1> [
 
 层 3 结果带**安装量**，是判断质量的主要依据。层 1/2 命中说明**装都不用装就能用**。
 
+**匹配模式**：
+
+| 模式 | 行为 | 用途 |
+|---|---|---|
+| 默认（AND） | 所有词都命中才算 | **查全网** —— 多词交集才精准 |
+| `--any`（OR） | 任一词命中即可 | **扫本地** —— 本地 skill 描述用词千奇百怪，AND 会漏掉同义功能 |
+
+> 例：`search_skills.py "test driven development"` 匹配不到名为 `tdd` 的那个本地 skill
+> （它的描述写的是 "Test-driven development"）；`--any` 才捞得到。
+> **扫本地一律加 `--any`**，词要分开传（`test driven development`，别加引号当一个词）。
+
 其它等价渠道（同一个索引，结果一致）：
 
 ```bash
@@ -108,7 +119,7 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 
 ## 顺便看一眼本地
 
-检索前先扫层 1 / 层 2：命中就**直接用**，不用装、也不用等用户点界面。
+检索前先扫层 1 / 层 2（**用 `--any`**，词分开传）：命中就**直接用**，不用装、也不用等用户点界面。
 
 命中本地已装的（脚本标 `[已装]`）→ 告诉用户「已经有 X 了，直接用」，到此为止。
 命中已登记仓库但没装的 → 在 CC Switch「仓库」页签装。

@@ -41,8 +41,17 @@ def _norm(text: str) -> str:
     return (text or "").lower()
 
 
+# AND（默认，精确）还是 OR（--any，宽召回）。
+# 默认 AND 适合查全网：多词交集才是精准结果。
+# --any 适合扫本地：本地 skill 的描述用词千奇百怪，AND 匹配会漏掉同义的功能
+# （例如搜 "test driven development" 匹配不到名为 "tdd" 的那个）。
+ANY_MODE = False
+
+
 def _hit(blob: str, keywords: list[str]) -> bool:
-    """关键词命中判定：全部关键词都出现才算命中（AND），避免宽泛词拉进一堆无关结果。"""
+    """关键词命中判定。默认全部关键词都出现（AND）；--any 时任一出现即可。"""
+    if ANY_MODE:
+        return any(k in blob for k in keywords)
     return all(k in blob for k in keywords)
 
 
@@ -135,9 +144,8 @@ def search_repos(keywords: list[str]) -> list[dict]:
 # --------------------------------------------------------------------------- 层 3
 
 
-def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
-    """全网：skills.sh 公共索引（Algolia 全文）。只读 GET。"""
-    query = " ".join(keywords)
+def _query_skills_sh(query: str, limit: int) -> list[dict]:
+    """对 skills.sh 发一次 GET，返回原始条目。"""
     params = urllib.parse.urlencode({"q": query, "limit": limit})
     url = f"{SKILLS_SH}?{params}"
     req = urllib.request.Request(url, headers={"User-Agent": "skill-finder/1.0"})
@@ -150,10 +158,25 @@ def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
         print(f"[层3] 访问 skills.sh 失败：{exc}", file=sys.stderr)
         return []
+    return data.get("skills", []) or []
+
+
+def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
+    """全网：skills.sh 公共索引（Algolia 全文）。只读 GET。
+
+    默认把多个词合成一次查询（AND 语义，Algolia 自己处理）。
+    --any 时逐词查询再合并 —— 宽召回用。
+    """
+    if ANY_MODE:
+        raw: list[dict] = []
+        for kw in keywords:
+            raw.extend(_query_skills_sh(kw, limit))
+    else:
+        raw = _query_skills_sh(" ".join(keywords), limit)
 
     out = []
     seen = set()
-    for sk in data.get("skills", []) or []:
+    for sk in raw:
         sid = sk.get("id") or ""
         if sid in seen:
             continue
@@ -211,7 +234,12 @@ def main() -> int:
     ap.add_argument("--layer", type=int, choices=[1, 2, 3], action="append",
                     help="只查指定层，可重复（默认全查）")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
+    ap.add_argument("--any", action="store_true",
+                    help="OR 模式：任一关键词命中即可（默认 AND，全词命中）")
     args = ap.parse_args()
+
+    global ANY_MODE
+    ANY_MODE = args.any
 
     keywords = [k.lower() for k in args.keywords if k.strip()]
     if not keywords:
