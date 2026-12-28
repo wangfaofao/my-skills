@@ -76,8 +76,8 @@ python3 ~/.claude/skills/cc-switch-skill-finder/scripts/search_skills.py <kw1> [
 
 | 模式 | 行为 | 用途 |
 |---|---|---|
-| 默认（AND） | 所有词都命中才算 | **查全网** —— 多词交集才精准 |
-| `--any`（OR） | 任一词命中即可 | **扫本地** —— 本地 skill 描述用词千奇百怪，AND 会漏掉同义功能 |
+| 默认（AND） | 所有词都命中才算 | **查全网的主查询** —— 单词查一次 |
+| `--any`（OR） | 任一词命中即可 | **扩召回** 和 **扫本地** |
 
 > 例：`search_skills.py "test driven development"` 匹配不到名为 `tdd` 的那个本地 skill
 > （它的描述写的是 "Test-driven development"）；`--any` 才捞得到。
@@ -91,6 +91,40 @@ npx skills find <kw>          # 官方 CLI；find 只读不装，但会往 npm �
 
 CC Switch 界面「skills.sh」页签搜同样的词，看到的就是脚本给出的那一批。
 
+### 检索策略：先单查，再扩召
+
+**不要一次把多个词丢进 AND 查询** —— 多词做交集会把结果掐死。
+
+实测（ponytail 那次）：
+
+```bash
+search_skills.py ponytail lazy minimal --limit 12
+#   → 只有 3 条，全是 1~2 安装量的噪音，主结果一条没出
+
+search_skills.py ponytail --limit 25
+#   → 7 条官方条目（7.8万~18.4万安装）+ 18 条 fork 噪音
+```
+
+原因：Algolia 的多词查询是**交集**语义。`ponytail` 这个词命中的是 skill 的**名字**，
+`lazy`/`minimal` 命中的是**描述** —— 名字里没有 "lazy" 的条目就被滤掉了，
+哪怕它描述里写着 "lazy senior dev"。
+
+**正确做法**：
+
+```bash
+# 1) 主查询：主关键词单查（AND 单词 = 名字或描述包含它）
+search_skills.py ponytail --layer 3 --limit 25
+
+# 2) 扩召回：候选词逐个来，用 --any
+search_skills.py ponytail lazy minimal --layer 3 --any --limit 25
+
+# 3) 扫本地查功能重复：--any，词分开传
+search_skills.py ponytail review audit --layer 1 --any
+```
+
+主查询拿到的是**权威那一批**（安装量能排序、能看出官方 vs fork）；
+扩召只是补漏，结果要跟主查询交叉验证，不能单独当结论。
+
 ### 关键词必须是英文
 
 skills.sh 索引的是 skill 的**英文** name + description。实测：
@@ -102,7 +136,8 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 | `写单元测试` | ❌ 最高 201 安装，主流 tdd/jest skill 一个没出 |
 | `生成Word文档` | ❌ 出来的是 `wecom-cli` 之类，`anthropics/skills/docx`（24 万）不出现 |
 
-**所以第一步是把用户的中文需求翻译成英文关键词**，一次给 2–4 个候选词，别只给一个。
+**所以第一步是把用户的中文需求翻译成英文关键词**，一次给 2–4 个候选词 —— 但这 2–4 个词是
+**分开跑的几组查询**，不是一次查询里的 AND 交集。
 
 常用中英对照见 `references/keyword-map.md`。里面还有一批**容易译错**的：
 
@@ -121,7 +156,12 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 
 检索前先扫层 1 / 层 2（**用 `--any`**，词分开传）：命中就**直接用**，不用装、也不用等用户点界面。
 
-命中本地已装的（脚本标 `[已装]`）→ 告诉用户「已经有 X 了，直接用」，到此为止。
+命中本地已装的（脚本标 `[已装]`）分两种情况：
+
+- 本地那个**完全满足**需求 → 告诉用户「已经有 X 了，直接用」，到此为止。
+- 本地那个**只是功能相近**（候选是换皮/加强版）→ **报重复**，说清两者的差别，
+  由用户决定装不装。别默默装一个功能重叠的。
+
 命中已登记仓库但没装的 → 在 CC Switch「仓库」页签装。
 
 但**不要因为本地没命中就不搜全网** —— 本地只有几十个，全网有几万个。
@@ -135,6 +175,7 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 3. **GitHub stars** — 仓库 < 100 stars 的要警惕。查法：`curl -s https://api.github.com/repos/<owner>/<repo> | grep stargazers_count`。
 4. **同名 fork** — skills.sh 同一个 skill 常有多个 fork（脚本标 `[同名fork]`），确认 `owner/repo` 是不是你要的那个，别装到 fork 上。
 5. **看源码** — 至少读一眼 SKILL.md，确认它真的会做用户要的事。
+6. **看仓库结构** — 一个仓库里可能藏着几十个脚本、hooks、plugin 清单。CC Switch 只装单个 skill 目录（`skills/<name>/`），**其余一概不会跟进来**。要提前告诉用户哪些功能会缺失（例如靠 `commands/*.toml` 实现的 slash 命令、靠 `hooks/` 实现的自动激活）。
 
 ## 输出格式
 
@@ -148,6 +189,28 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 要同时说明：**装到哪个应用**（CC Switch 里勾），以及装完怎么启用。
 
 别把 20 条搜索结果原样倒给用户。**筛到 3–5 条**再给，每条说清「干什么」和「为什么推荐它」。
+
+### 先说清「一个」还是「一组」
+
+**同一个 `owner/repo` 在结果里出现多条 —— 那是一组，不是一个。** 必须明说，
+否则用户会以为装一个就够了：
+
+> ponytail 是一组，**7 个 skill**（`ponytail` / `ponytail-review` / `ponytail-audit` /
+> `ponytail-debt` / `ponytail-help` / `ponytail-gain` / `ponytail-task-to-pr`），
+> 在 CC Switch 里要**逐个装**。
+
+同时要给出**建议装哪几个** —— 通常是「核心那一个」加上「本地没有替代品的」。
+
+### 别忘了报「和本地重复的」
+
+本地已装的功能与候选重叠时，**必须点名**（层 1 用 `--any` 扫）：
+
+> `ponytail-review` 和你已装的 `code-review`（mattpocock，105 万安装）功能直接撞，
+> 装了大概率用旧的。
+
+以及**风格冲突**：如果候选 skill 的设计哲学和本地已有的一套相反，也要说。
+例如 `ponytail` 主打「最小改动 / YAGNI / 删除优于新增」，而 mattpocock 那批偏
+「深度模块 / 严格 TDD / 流程完备」—— 两套倾向相反，装之前用户得知道会打架。
 
 ## 找不到时
 
