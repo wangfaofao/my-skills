@@ -242,6 +242,11 @@ verify_skill.py kucherenko/jscpd alinaqi/maggy brianlovin/agent-config
 `codebase_investigator` / `generalist` 两个 sub-agent，**仓库里没有这些 agent 定义**
 —— 流程跑不通。这类引用也只有脚本查得到。
 
+> ⚠️ **sub-agent 检查仍可能误报**：正文里的 MCP 工具名（`code_execute` /
+> `similar_code`）、字段值（`counts` / `needs-human-review`）也会被算进去。
+> 实测 fallow 仓库因此报了 10 条假缺失。**写报告前用 `--grep` 看一眼正文原句**，
+> 确认那是真的 agent 定义缺失，再写进报告。
+
 > 目录多于 25 个的仓库只列路径，用 `--dirs` 指定要深入的那几个，避免几十次 HTTP。
 
 **超大仓库（几百上千个 skill 目录）**：
