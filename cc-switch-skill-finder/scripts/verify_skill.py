@@ -180,22 +180,8 @@ def code_search(owner: str, repo: str, pattern: str, limit: int = 30) -> list[st
     return [it.get("path", "") for it in (data.get("items") or [])]
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="一次核验一个 skill 仓库")
-    ap.add_argument("repo", help="owner/name")
-    ap.add_argument("--dirs", default="", help="只深入这几个仓库内相对目录（逗号分隔）")
-    ap.add_argument("--read", type=int, default=0, help="每个 SKILL.md 读前 N 行正文（-1 = 全文）")
-    ap.add_argument("--grep", default="", help="只出正文里含此模式的行（带行号）")
-    ap.add_argument("--check", default="", help="查任意路径存不存在（文件或目录，逗号分隔）")
-    ap.add_argument("--no-body", action="store_true", help="不读正文")
-    ap.add_argument("--no-tree", action="store_true", help="不出目录树段落")
-    args = ap.parse_args()
-
-    if "/" not in args.repo:
-        print("仓库要写成 owner/name", file=sys.stderr)
-        return 2
-    owner, repo = args.repo.split("/", 1)
-
+def verify_one(owner: str, repo: str, args) -> int:
+    """核验一个仓库并打印。返回 0 成功 / 3 不存在 / 4 取不到。"""
     meta = api_json(f"{API}/repos/{owner}/{repo}")
     if not isinstance(meta, dict):
         # 仓库不存在 / 私有 / 改名了 —— 明确告诉调用方「排除，别推荐」
@@ -435,6 +421,32 @@ def main() -> int:
                 print("   ", line)
             print()
     return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="一次核验一个或多个 skill 仓库")
+    ap.add_argument("repo", nargs="+", help="owner/name，可给多个，一次全查")
+    ap.add_argument("--dirs", default="", help="只深入这几个仓库内相对目录（逗号分隔）")
+    ap.add_argument("--read", type=int, default=0, help="每个 SKILL.md 读前 N 行正文（-1 = 全文）")
+    ap.add_argument("--grep", default="", help="只出正文里含此模式的行（带行号）")
+    ap.add_argument("--check", default="", help="查任意路径存不存在（文件或目录，逗号分隔）")
+    ap.add_argument("--no-body", action="store_true", help="不读正文")
+    ap.add_argument("--no-tree", action="store_true", help="不出目录树段落")
+    args = ap.parse_args()
+
+    repos = [r.strip() for r in args.repo if "/" in r]
+    if not repos:
+        print("仓库要写成 owner/name", file=sys.stderr)
+        return 2
+
+    # 多个仓库一次调用查完 —— 每次工具调用 = 一次全量上下文重读，能一次拿全就别分多次。
+    codes = []
+    for i, spec in enumerate(repos):
+        if i:
+            print("\n" + "═" * 70 + "\n")
+        owner, repo = spec.split("/", 1)
+        codes.append(verify_one(owner, repo, args))
+    return max(codes)
 
 
 if __name__ == "__main__":
