@@ -60,7 +60,36 @@ REF_CMD_VERB = re.compile(
 )
 # 目录里带斜杠的路径形态也要能查到（commands/x.toml 或 skills/x/）
 CMD_PATHS = ("commands/", "skills/", ".claude-plugin/", ".openclaw/")
+# 正文里点名的 sub-agent / 角色。
+# 必须有上下文动词（Use the / Delegate to / via）才认，否则 "use existing tools"
+# 这类普通短语、以及反引号里的库名（`lodash`、`uuid`）会被误判。
+REF_AGENT = re.compile(
+    r"(?:use|Use|delegate to|Delegate to|via)\s+(?:the\s+|a\s+|an\s+)?"
+    r"`([a-z][a-z0-9_-]{3,})`"
+    r"|(?:use|Use|delegate to|Delegate to)\s+the\s+([a-z][a-z0-9_-]{3,})\s+"
+    r"(?:agent|Agent|sub-agent|subagent)"
+)
+# 常见的普通英文词，出现在 agent 候选里就排除掉
+AGENT_STOPWORDS = {
+    "this", "that", "these", "those", "existing", "established", "project",
+    "code", "file", "files", "path", "paths", "tool", "tools", "test", "tests",
+    "same", "other", "others", "each", "when", "then", "with", "from", "into",
+    "user", "users", "make", "made", "more", "most", "some", "such", "only",
+    "also", "been", "were", "will", "would", "should", "could", "does", "done",
+    "help", "helps", "using", "used", "name", "names", "type", "types", "list",
+    "note", "notes", "step", "steps", "item", "items", "case", "cases", "part",
+    "parts", "line", "lines", "text", "data", "value", "values", "name",
+}
 
+
+def ref_agents(body: str) -> set[str]:
+    """取出正文里点名的 agent，滤掉普通英文词。"""
+    found: set[str] = set()
+    for m in REF_AGENT.finditer(body):
+        for g in m.groups():
+            if g:
+                found.add(g)
+    return {a for a in found if a not in AGENT_STOPWORDS}
 
 def token() -> str | None:
     try:
@@ -318,6 +347,16 @@ def main() -> int:
         all_dirs = {d.split("/")[-1] for d in dirs}
         real_cmds = {p[len("commands/"):-len(".toml")] for p in paths
                      if p.startswith("commands/") and p.endswith(".toml")}
+        # agent 定义：agents/x.md、.gemini/agents/x.md、x.agent.md、agents/x.yaml …
+        agent_names = set()
+        for p in paths:
+            base = p.rsplit("/", 1)[-1]
+            for suf in (".md", ".yaml", ".yml", ".json"):
+                if base.endswith(suf):
+                    stem = base[: -len(suf)]
+                    if stem.endswith(".agent"):
+                        stem = stem[: -len(".agent")]
+                    agent_names.add(stem)
         for d, name, desc, sm in targets:
             txt = bodies.get(d) or raw_text(owner, repo, branch, sm)
             if not txt:
@@ -325,14 +364,19 @@ def main() -> int:
             body = "\n".join(txt.splitlines()[: max(args.read, 400)])
             sibs = set(REF_SIBLING.findall(body))
             cmds = set(REF_CMD_TICK.findall(body)) | set(REF_CMD_VERB.findall(body))
+            agents = ref_agents(body)
             missing_sib = sorted(s for s in sibs if s not in all_dirs)
             missing_cmd = sorted(c for c in cmds if c not in real_cmds)
-            if not sibs and not cmds:
+            missing_agent = sorted(a for a in agents if a not in agent_names)
+            if not sibs and not cmds and not agents:
                 continue
             print(f"    {d}")
             if sibs:
                 ok = "✅ 都在" if not missing_sib else f"❌ 缺 {missing_sib}"
                 print(f"        引用同级 skill: {sorted(sibs)}  {ok}")
+            if agents:
+                ok = "✅ 都在" if not missing_agent else f"❌ 缺 {missing_agent}"
+                print(f"        引用 sub-agent: {sorted(agents)}  {ok}")
             if cmds:
                 hit = sorted(c for c in cmds if c in real_cmds)
                 miss = sorted(c for c in cmds if c not in real_cmds)
