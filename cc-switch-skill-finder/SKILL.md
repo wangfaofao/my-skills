@@ -214,6 +214,16 @@ search_skills.py duplication refactoring --layer 1 --any
 python3 ~/.cc-switch/skills/cc-switch-skill-finder/scripts/verify_skill.py <owner/repo> [选项]
 ```
 
+**★ 一次可以查多个仓库**（能一次拿全就别分多次调用）：
+
+```bash
+verify_skill.py kucherenko/jscpd alinaqi/maggy brianlovin/agent-config
+```
+
+实测：第 6 轮测试里 `verify_skill.py` 被调了 21–27 次，其中大量是**重复查同一个仓库**
+（maggy×3、gemini-cli×2、mattpocock×2…）。**每次工具调用 = 一次全量上下文重读。**
+把要核的仓库一次列出来，调用次数能砍掉一大半。
+
 一次给出：
 
 - 仓库档案：stars / watchers / forks / issues / license / 默认分支 / 最后推送
@@ -272,6 +282,8 @@ python3 ~/.cc-switch/skills/cc-switch-skill-finder/scripts/verify_skill.py <owne
 | 2 | 参数写错（仓库名没带 `/`） | 改命令 |
 | **3** | **仓库不存在 / 不可访问（404）** | **直接从候选里排除，别再花调用去翻这个作者其它仓库** |
 | 4 | 网络故障或限流 | 稍后重试，**别当成仓库不存在** |
+
+> 批量模式下退出码取所有仓库里最严重的那个 —— 有任何一个 404，整个命令就返回 3。
 
 ### 关键词必须是英文
 
