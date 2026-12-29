@@ -61,13 +61,21 @@ REF_CMD_VERB = re.compile(
 # 目录里带斜杠的路径形态也要能查到（commands/x.toml 或 skills/x/）
 CMD_PATHS = ("commands/", "skills/", ".claude-plugin/", ".openclaw/")
 # 正文里点名的 sub-agent / 角色。
-# 必须有上下文动词（Use the / Delegate to / via）才认，否则 "use existing tools"
-# 这类普通短语、以及反引号里的库名（`lodash`、`uuid`）会被误判。
+#
+# 只认两种明确形态，否则误报率极高（实测 fallow 仓库里
+# `code_execute` / `similar_code` 是 MCP 工具名、`counts` / `needs-human-review`
+# 是字段值，都会被误判成 agent）：
+#   1) 反引号 + 明确说「as your ... researcher / investigator」这类角色
+#   2) 「Use the `X`」紧跟在 **... Agent:** 这样的角色标题之后
 REF_AGENT = re.compile(
-    r"(?:use|Use|delegate to|Delegate to|via)\s+(?:the\s+|a\s+|an\s+)?"
-    r"`([a-z][a-z0-9_-]{3,})`"
-    r"|(?:use|Use|delegate to|Delegate to)\s+the\s+([a-z][a-z0-9_-]{3,})\s+"
-    r"(?:agent|Agent|sub-agent|subagent)"
+    r"`([a-z][a-z0-9_-]{3,})`\s+as\s+your\s+"
+    r"(?:[a-z][a-z0-9 ]*?\s+)?(?:researcher|investigator|specialist|expert|reviewer)",
+    re.I | re.S,
+)
+REF_AGENT_TITLE = re.compile(
+    r"\*\*[^*]{0,40}\b(?:Agent|Investigator|Researcher|Specialist|Reviewer)\b[^*]*\*\*"
+    r"\s*[^\n]{0,40}?`([a-z][a-z0-9_-]{3,})`",
+    re.I | re.S,
 )
 # 常见的普通英文词，出现在 agent 候选里就排除掉
 AGENT_STOPWORDS = {
@@ -85,10 +93,11 @@ AGENT_STOPWORDS = {
 def ref_agents(body: str) -> set[str]:
     """取出正文里点名的 agent，滤掉普通英文词。"""
     found: set[str] = set()
-    for m in REF_AGENT.finditer(body):
-        for g in m.groups():
-            if g:
-                found.add(g)
+    for rx in (REF_AGENT, REF_AGENT_TITLE):
+        for m in rx.finditer(body):
+            for g in m.groups():
+                if g:
+                    found.add(g)
     return {a for a in found if a not in AGENT_STOPWORDS}
 
 def token() -> str | None:
@@ -343,6 +352,14 @@ def verify_one(owner: str, repo: str, args) -> int:
                     if stem.endswith(".agent"):
                         stem = stem[: -len(".agent")]
                     agent_names.add(stem)
+        # skill 目录名本身也算「存在」—— 正文写 "use the `fallow`" 指的是
+        # 那个 skill，不是某个不存在的 agent 定义。漏了会大面积误报。
+        agent_names |= {d.split("/")[-1] for d in dirs}
+        # 仓库根下常见的 agent 定义目录
+        for p in paths:
+            parts = p.split("/")
+            if len(parts) >= 2 and parts[-2] in ("agents", "agent", "subagents"):
+                agent_names.add(parts[-1].rsplit(".", 1)[0])
         for d, name, desc, sm in targets:
             txt = bodies.get(d) or raw_text(owner, repo, branch, sm)
             if not txt:
