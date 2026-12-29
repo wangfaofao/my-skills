@@ -229,6 +229,15 @@ python3 ~/.cc-switch/skills/cc-switch-skill-finder/scripts/verify_skill.py <owne
 
 > 目录多于 25 个的仓库只列路径，用 `--dirs` 指定要深入的那几个，避免几十次 HTTP。
 
+**超大仓库（几百上千个 skill 目录）**：
+
+- `--grep` 自动走 GitHub code search 定位，**不再拉全部正文** ——
+  实测 10,793 个目录的仓库，同一条命令从 180s 超时降到 15.6s。
+- skill 列表最多列 200 行，超出会提示你用 `--grep` / `--check` 定位。
+  实测不限制的话一次输出 10,842 行，**一次就把上下文撑满**。
+- 候选仓库动辄几百上千个 skill（`sickn33/agentic-awesome-skills` 有 10,793 个），
+  这种仓库**本身就不该推荐** —— 在 CC Switch 界面里搜名字会撞车几十条同名副本。
+
 #### ★ 别自己写 curl —— 对照表
 
 上次测试里 agent 手写了 34 次探针，其中**大半是脚本本来就能做的**。对照着来：
@@ -246,6 +255,9 @@ python3 ~/.cc-switch/skills/cc-switch-skill-finder/scripts/verify_skill.py <owne
 
 **除非脚本真的没有这个能力，否则不要自己写探针** —— 每多一次手写 curl，就是多一次
 全量上下文重读。
+
+实测踩过的坑：Opus 那轮手写了 2 次 `python3 + urllib.request` 去读 SKILL.md 全文，
+其实 `--read -1` 一个参数就够 —— **多烧了 2 次全量上下文重读**。
 
 #### 退出码
 
