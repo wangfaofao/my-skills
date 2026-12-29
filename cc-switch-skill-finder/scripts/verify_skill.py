@@ -17,12 +17,17 @@ agent 自己写探针脚本干这些事，一次测试里能写出几十次。�
 
 选项:
     --dirs d1,d2     只深入这几个仓库内相对目录（默认：所有含 SKILL.md 的目录）
-    --read N         每个 SKILL.md 读前 N 行正文（默认 0，只出 description）
+    --read N         每个 SKILL.md 读前 N 行正文（默认 0，只出 description；-1 = 全文）
+    --grep PATTERN   只出正文里包含 PATTERN 的行（带行号），定位段落用
+    --check p1,p2    查任意路径在仓库里存不存在（文件或目录），逗号分隔
     --no-body        不读正文，只出目录结构与档案
+    --no-tree        不出目录树段落
 
 例:
     python3 verify_skill.py alinaqi/maggy --read 40
     python3 verify_skill.py kucherenko/jscpd --dirs skills/jscpd,skills/dry-refactoring --read 60
+    python3 verify_skill.py google-gemini/gemini-cli --check .gemini/skills,docs/broken.md
+    python3 verify_skill.py obra/superpowers --grep "install"
 """
 
 from __future__ import annotations
@@ -40,6 +45,9 @@ HOME = Path.home()
 TOKEN_FILE = HOME / ".cc-switch" / "skill-repo-tokens.json"
 API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
+
+# 最近一次 api_json 的 HTTP 状态（0 = 非 HTTP 错误，如网络故障）
+LAST_HTTP = 0
 
 # SKILL.md 正文里可能出现的引用形态
 REF_SIBLING = re.compile(r"\.\./([A-Za-z0-9_.-]+)/SKILL\.md")
@@ -63,6 +71,9 @@ def token() -> str | None:
 
 
 def api_json(url: str) -> dict | list | None:
+    """取 JSON。失败时把 HTTP 状态记到 LAST_HTTP，供调用方区分 404 与网络故障。"""
+    global LAST_HTTP
+    LAST_HTTP = 0
     req = urllib.request.Request(url, headers={"User-Agent": "skill-finder/1.0"})
     tk = token()
     if tk:
@@ -71,6 +82,7 @@ def api_json(url: str) -> dict | list | None:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
+        LAST_HTTP = exc.code
         print(f"[!] HTTP {exc.code}  {url}", file=sys.stderr)
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
         print(f"[!] 请求失败 {url}：{exc}", file=sys.stderr)
@@ -119,8 +131,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="一次核验一个 skill 仓库")
     ap.add_argument("repo", help="owner/name")
     ap.add_argument("--dirs", default="", help="只深入这几个仓库内相对目录（逗号分隔）")
-    ap.add_argument("--read", type=int, default=0, help="每个 SKILL.md 读前 N 行正文")
+    ap.add_argument("--read", type=int, default=0, help="每个 SKILL.md 读前 N 行正文（-1 = 全文）")
+    ap.add_argument("--grep", default="", help="只出正文里含此模式的行（带行号）")
+    ap.add_argument("--check", default="", help="查任意路径存不存在（文件或目录，逗号分隔）")
     ap.add_argument("--no-body", action="store_true", help="不读正文")
+    ap.add_argument("--no-tree", action="store_true", help="不出目录树段落")
     args = ap.parse_args()
 
     if "/" not in args.repo:
@@ -130,8 +145,14 @@ def main() -> int:
 
     meta = api_json(f"{API}/repos/{owner}/{repo}")
     if not isinstance(meta, dict):
-        print(f"拿不到仓库 {owner}/{repo}", file=sys.stderr)
-        return 1
+        # 仓库不存在 / 私有 / 改名了 —— 明确告诉调用方「排除，别推荐」
+        if LAST_HTTP in (404, 403, 401):
+            print(f"❌ 仓库 {owner}/{repo} 不存在或不可访问（HTTP {LAST_HTTP}）"
+                  f" —— 排除，不要推荐。")
+            return 3
+        print(f"⚠️ 取不到仓库 {owner}/{repo}（网络或限流，不是仓库不存在）"
+              f" —— 稍后重试，或换渠道确认。")
+        return 4
     branch = meta.get("default_branch") or "main"
     lic = (meta.get("license") or {}).get("spdx_id")
 
@@ -147,8 +168,28 @@ def main() -> int:
     paths = [t["path"] for t in (tree or {}).get("tree", []) if t.get("type") == "blob"] \
         if isinstance(tree, dict) else []
     if not paths:
-        print("[!] 拿不到文件树", file=sys.stderr)
-        return 1
+        print(f"⚠️ 取不到 {owner}/{repo}@{branch} 的文件树 —— 换个分支或稍后重试。")
+        return 4
+
+    # ---- 任意路径存在性检查 ----
+    if args.check:
+        print("=== 路径存在性检查")
+        all_dirs = set()
+        for p in paths:
+            parts = p.split("/")
+            for i in range(1, len(parts)):
+                all_dirs.add("/".join(parts[:i]))
+        for raw_path in [x.strip() for x in args.check.split(",") if x.strip()]:
+            p = raw_path.strip("/")
+            if p in paths:
+                kind = "文件"
+            elif p in all_dirs:
+                kind = "目录"
+            else:
+                kind = "缺失"
+            mark = "✅" if kind != "缺失" else "❌"
+            print(f"    {mark} {raw_path:<40} {kind}")
+        print()
 
     skill_files = [p for p in paths if p.endswith("SKILL.md")]
     dirs = set()
@@ -156,6 +197,22 @@ def main() -> int:
         parts = p.split("/")
         if len(parts) >= 2:
             dirs.add("/".join(parts[:-1]))
+
+    # ---- 目录树 ----
+    if not args.no_tree:
+        top: dict[str, list[str]] = {}
+        for p in paths:
+            head = p.split("/")[0]
+            top.setdefault(head, []).append(p)
+        print("=== 目录树（前两层，★ CC Switch 只装单个 skill 目录）")
+        for head in sorted(top, key=lambda h: (h.startswith("."), h)):
+            items = top[head]
+            subdirs = sorted({p.split("/")[1] for p in items if "/" in p})
+            label = f"{head}/" if len(items) != 1 or "/" in items[0] else head
+            print(f"    {label:<28} {len(items)} 个文件"
+                  + (f"   子目录: {', '.join(subdirs[:8])}"
+                     + (" …" if len(subdirs) > 8 else "") if subdirs else ""))
+        print()
 
     # 非 skill 附属物 —— CC Switch 只取单个 skill 目录，这些都不会跟进来
     extras = {
@@ -179,7 +236,7 @@ def main() -> int:
     # 目录多的时候不逐个拉正文（一次 HTTP 一个文件，太慢），只列路径。
     want_dirs = [d.strip() for d in args.dirs.split(",") if d.strip()]
     deep = bool(want_dirs) or not args.no_body
-    if deep and not want_dirs and len(dirs) > 25:
+    if deep and not want_dirs and len(dirs) > 25 and not args.grep:
         deep = False
         print("    （目录多于 25 个，只列路径；用 --dirs 指定要深入的几个）")
 
@@ -239,15 +296,34 @@ def main() -> int:
                       + (f"   ⚠️ 不存在: {miss}" if miss else ""))
         print()
 
+    # ---- 按模式取正文段落 ----
+    if args.grep:
+        pat = re.compile(args.grep, re.I)
+        print(f"=== 正文匹配 /{args.grep}/")
+        hit_any = False
+        for d, name, desc, sm in targets:
+            txt = bodies.get(d) or raw_text(owner, repo, branch, sm)
+            if not txt:
+                continue
+            for i, line in enumerate(txt.splitlines(), 1):
+                if pat.search(line):
+                    hit_any = True
+                    print(f"    {d}:{i}   {line.strip()[:220]}")
+        if not hit_any:
+            print("    （没有匹配的正文行）")
+        print()
+
+    # ---- 正文节选 ----
     if args.read:
-        print("=== 正文节选")
+        limit = None if args.read < 0 else args.read
+        print("=== 正文" + ("（全文）" if limit is None else f"（前 {limit} 行）"))
         for d, name, desc, sm in targets:
             txt = bodies.get(d) or raw_text(owner, repo, branch, sm)
             if not txt:
                 continue
             lines = txt.splitlines()
             print(f"--- {d}  （共 {len(lines)} 行）")
-            for line in lines[: args.read]:
+            for line in (lines if limit is None else lines[:limit]):
                 print("   ", line)
             print()
     return 0

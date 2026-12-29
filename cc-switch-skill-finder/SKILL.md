@@ -59,6 +59,10 @@ CC Switch 界面里「仓库」页签只看得到**你已登记并启用的那�
 - ❌ **禁止** 直接往 `~/.claude/skills/`、`~/.codex/skills/`、`~/.config/opencode/skills/`、`~/.agents/skills/` 写目录。
 - ❌ **禁止** `skills update` / `skills sync` 之类会改写已装 skill 的 CLI 命令。
 - ❌ **禁止** 代替用户下载、解压、写 `~/.cc-switch/skills/`、或改 cc-switch 的 SQLite。
+- ❌ **禁止** 自己写 `curl` / 探针脚本去查 GitHub —— 除非 `verify_skill.py` 确实没有那个能力。
+  查仓库、列目录、查路径在不在、读正文、定位段落，**全都有现成参数**（见「对照表」）。
+  手写探针既慢（一次 HTTP 一个文件）又烧上下文（每次唤醒全量重读）。
+  上次实测：agent 手写了 34 次探针，其中大半 `verify_skill.py` 一个参数就能覆盖。
 - ❌ **禁止** 把「核验过的候选」说成「你本地已经有」—— 报告里凡是写
   **「你本地已经有 X」**，X 必须能在本地文件系统里查到（层 1 命中，或 `ls` 得到）。
   实测踩过：为了核验下载了 `juliusbrussee/caveman`，结果在报告里写成
@@ -172,12 +176,13 @@ search_skills.py ponytail review audit --layer 1 --any
 选定候选后**不要自己写探针脚本**。用现成的：
 
 ```bash
-python3 ~/.claude/skills/cc-switch-skill-finder/scripts/verify_skill.py <owner/repo> [--dirs d1,d2] [--read N]
+python3 ~/.claude/skills/cc-switch-skill-finder/scripts/verify_skill.py <owner/repo> [选项]
 ```
 
 一次给出：
 
 - 仓库档案：stars / watchers / forks / issues / license / 默认分支 / 最后推送
+- **目录树**（前两层 + 每个顶层目录的子目录和文件数）
 - 仓库里**所有** SKILL.md 的路径 + name + description（含**同名出现在多个目录**的重复情况）
 - **正文里的跨文件引用，以及这些引用在仓库里到底存不存在**
   —— `../other/SKILL.md` 会断链吗？`/some-command` 真的存在吗？
@@ -188,6 +193,33 @@ python3 ~/.claude/skills/cc-switch-skill-finder/scripts/verify_skill.py <owner/r
 `/update-code-index` **在仓库里根本不存在** —— 一次调用就看出来了，装完等于半残。
 
 > 目录多于 25 个的仓库只列路径，用 `--dirs` 指定要深入的那几个，避免几十次 HTTP。
+
+#### ★ 别自己写 curl —— 对照表
+
+上次测试里 agent 手写了 34 次探针，其中**大半是脚本本来就能做的**。对照着来：
+
+| 你想干的事 | ❌ 别这样 | ✅ 用这个 |
+|---|---|---|
+| 查仓库存不存在 | `curl -o /dev/null -w "%{http_code}"` | `verify_skill.py <repo>` —— 仓库不存在会**明确报错并退出码 3**，直接排除 |
+| 看仓库目录结构 | `curl api.github.com/repos/X/git/trees/...?recursive=1` | `verify_skill.py <repo>` 自带「目录树」段 |
+| 查某个路径在不在 | 逐个 `curl raw...` 试 | `verify_skill.py <repo> --check path1,path2`（文件或目录都支持） |
+| 读 SKILL.md 正文 | `curl raw.githubusercontent.com/.../SKILL.md \| head -50` | `--read N` 读前 N 行 |
+| 要正文某一段 | 反复调 `head`/`sed` 试位置 | `--grep 关键词` 直接出匹配行（带行号） |
+| 要完整正文 | `curl ... \| cat` | `--read -1` 出全文 |
+| 只看某几个 skill 目录 | 自己遍历 raw | `--dirs d1,d2` |
+| 不想要正文 | 自己过滤 | `--no-body` / `--no-tree` |
+
+**除非脚本真的没有这个能力，否则不要自己写探针** —— 每多一次手写 curl，就是多一次
+全量上下文重读。
+
+#### 退出码
+
+| 码 | 含义 | 该怎么办 |
+|---|---|---|
+| 0 | 核验完成 | 看报告 |
+| 2 | 参数写错（仓库名没带 `/`） | 改命令 |
+| **3** | **仓库不存在 / 不可访问（404）** | **直接从候选里排除，别再花调用去翻这个作者其它仓库** |
+| 4 | 网络故障或限流 | 稍后重试，**别当成仓库不存在** |
 
 ### 关键词必须是英文
 
@@ -240,7 +272,7 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
    这个生态里 watcher/star 比普遍只有 0.2%~0.6%（`anthropics/skills` 0.61%、
    `obra/superpowers` 0.35%），低是常态。有区分度的是 **skills.sh 的安装量**。
 4. **同名 fork** — skills.sh 同一个 skill 常有多个 fork（脚本标 `[同名fork]`），确认 `owner/repo` 是不是你要的那个，别装到 fork 上。
-5. **看源码** — 至少读一眼 SKILL.md，确认它真的会做用户要的事。
+5. **看源码** — 至少读一眼 SKILL.md，确认它真的会做用户要的事（`verify_skill.py --read 40` 或 `--grep 关键词`）。
 6. **看仓库结构 + 引用完整性** — 用 `scripts/verify_skill.py` 一次查齐：
    仓库里所有 skill 目录（**含同名重复**）、`hooks/` `commands/` `plugin.json`
    —— 这些**不会**被 CC Switch 装进来，要提前告诉用户哪些功能会缺失；
