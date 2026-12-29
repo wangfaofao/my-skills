@@ -144,8 +144,16 @@ def search_repos(keywords: list[str]) -> list[dict]:
 # --------------------------------------------------------------------------- 层 3
 
 
-def _query_skills_sh(query: str, limit: int) -> list[dict]:
-    """对 skills.sh 发一次 GET，返回原始条目。"""
+def _query_skills_sh(query: str, limit: int) -> tuple[list[dict], str]:
+    """对 skills.sh 发一次 GET，返回 (条目, searchType)。
+
+    ★ 实测（2026-12-29）：searchType 由查询词数决定，不是 Algolia 参数能控的：
+
+        单词 → searchType=fuzzy    → 按 skill **名字** 匹配，精准
+        多词 → searchType=semantic → 按 **描述向量** 匹配，噪音大、且**词序影响结果**
+
+    两种各有用途，都跑，合并去重，标注来源。
+    """
     params = urllib.parse.urlencode({"q": query, "limit": limit})
     url = f"{SKILLS_SH}?{params}"
     req = urllib.request.Request(url, headers={"User-Agent": "skill-finder/1.0"})
@@ -154,11 +162,11 @@ def _query_skills_sh(query: str, limit: int) -> list[dict]:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         print(f"[层3] skills.sh 返回 {exc.code}", file=sys.stderr)
-        return []
+        return [], ""
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
         print(f"[层3] 访问 skills.sh 失败：{exc}", file=sys.stderr)
-        return []
-    return data.get("skills", []) or []
+        return [], ""
+    return (data.get("skills", []) or []), (data.get("searchType") or "")
 
 
 def _github_token() -> str | None:
@@ -202,25 +210,43 @@ def resolve_branches(sources: list[str]) -> dict[str, str]:
 
 
 def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
-    """全网：skills.sh 公共索引（Algolia 全文）。只读 GET。
+    """全网：skills.sh 公共索引。只读 GET。
 
-    默认把多个词合成一次查询（AND 语义，Algolia 自己处理）。
-    --any 时逐词查询再合并 —— 宽召回用。
+    ★ 实测（2026-12-29）：searchType 由**词数**决定，不是 Algolia 参数能控的。
+
+        单词 → fuzzy    → 按 skill **名字** 匹配。精准，命中就是名字里有这个词。
+        多词 → semantic → 按 **描述向量** 匹配。噪音大，且**词序影响结果**
+               （"code duplication" ≠ "code duplicate" ≠ "duplicate code"）。
+
+    所以这里**两种都跑**：
+      - fuzzy：每个关键词单独查一次（单词 = fuzzy），合并
+      - semantic：整组关键词拼一起查一次
+
+    结果标注来源（`match`），让你一眼看出哪些是名字命中、哪些是描述命中。
     """
-    if ANY_MODE:
-        raw: list[dict] = []
-        for kw in keywords:
-            raw.extend(_query_skills_sh(kw, limit))
-    else:
-        raw = _query_skills_sh(" ".join(keywords), limit)
+    raw: list[dict] = []
+    seen: set[str] = set()
+
+    def absorb(rows: list[dict], how: str) -> None:
+        for sk in rows:
+            sid = sk.get("id") or ""
+            if sid in seen:
+                continue
+            seen.add(sid)
+            raw.append({**sk, "_match": how})
+
+    # 1) fuzzy：逐词查。单个词 = fuzzy = 按名字匹配，最精准。
+    for kw in keywords:
+        rows, st = _query_skills_sh(kw, limit)
+        absorb(rows, f"fuzzy:{kw}" if st == "fuzzy" else st or "fuzzy")
+
+    # 2) semantic：整组拼一起查一次，捞「名字里没这词、但描述对题」的。
+    if len(keywords) > 1:
+        rows, st = _query_skills_sh(" ".join(keywords), limit)
+        absorb(rows, f"semantic:{' '.join(keywords)}" if st == "semantic" else st or "semantic")
 
     out = []
-    seen = set()
     for sk in raw:
-        sid = sk.get("id") or ""
-        if sid in seen:
-            continue
-        seen.add(sid)
         source = sk.get("source", "")
         out.append(
             {
@@ -232,6 +258,7 @@ def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
                 "installed": False,
                 "duplicate": bool(sk.get("isDuplicate")),
                 "branch": None,
+                "match": sk.get("_match", ""),
             }
         )
     return out
@@ -264,7 +291,14 @@ def print_table(results: list[dict], width: int = 90) -> None:
             branch = r.get("branch") or ""
             flag = " [已装]" if r.get("installed") else ""
             dup = " [同名fork]" if r.get("duplicate") else ""
-            print(f"  {r['name']:<28} {r['source']:<32} {branch:<8} {installs:>10}{flag}{dup}")
+            # 命中方式：fuzzy=名字命中（准），semantic=描述命中（要再核验）
+            how = r.get("match") or ""
+            tag = ""
+            if how.startswith("fuzzy"):
+                tag = " [名字命中]"
+            elif how.startswith("semantic"):
+                tag = " [描述命中]"
+            print(f"  {r['name']:<28} {r['source']:<32} {branch:<8} {installs:>10}{flag}{dup}{tag}")
             if r.get("description"):
                 print(f"      {_clip(r['description'], width)}")
 
@@ -277,7 +311,8 @@ def main() -> int:
                     help="只查指定层，可重复（默认全查）")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
     ap.add_argument("--any", action="store_true",
-                    help="OR 模式：任一关键词命中即可（默认 AND，全词命中）")
+                    help="层 1/2 本地匹配用 OR（任一词命中即可）。"
+                         "层 3 全网检索始终同时跑 fuzzy+semantic 两种模式，不受此开关影响")
     ap.add_argument("--no-branch", action="store_true",
                     help="层 3 不查默认分支（省 GitHub API 调用）")
     args = ap.parse_args()
