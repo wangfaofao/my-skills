@@ -58,6 +58,15 @@ REF_CMD_VERB = re.compile(
     r"(?:Run|run|Use|use|Type|type|Execute|execute|Invoke|invoke|运行|执行|调用)"
     r"\s+/([a-z][a-z0-9-]{2,})"
 )
+# 反引号里的 `/xxx` 也可能是**路径**（`/app` 容器路径、`/hooks` 配置目录），
+# 不是斜杠命令。判据：斜杠命令前面得有动词，路径前面是介词/举例。
+CMD_VERBS = r"(?:Run|run|Use|use|Type|type|Execute|execute|Invoke|invoke|运行|执行|调用|运行|执行)"
+# 动词在反引号前后 24 字符内出现，才算命令
+CMD_VERB_NEAR = re.compile(CMD_VERBS)
+# 介词 / 举例语境 —— 后面跟的是路径不是命令
+CMD_PATH_CTX = re.compile(
+    r"(?:for example|e\.g\.|such as|in|at|under|for|from|into|to|of|by|with)\s*$"
+)
 # 目录里带斜杠的路径形态也要能查到（commands/x.toml 或 skills/x/）
 CMD_PATHS = ("commands/", "skills/", ".claude-plugin/", ".openclaw/")
 # 正文里点名的 sub-agent / 角色。
@@ -88,6 +97,27 @@ AGENT_STOPWORDS = {
     "note", "notes", "step", "steps", "item", "items", "case", "cases", "part",
     "parts", "line", "lines", "text", "data", "value", "values", "name",
 }
+
+
+def ref_commands(body: str) -> set[str]:
+    """取出正文里当命令用的 `/xxx`。
+
+    反引号形式要过两道关：
+      - 附近（前后 24 字符）有动词（Run / Use / 执行…）才像命令
+      - 紧邻的介词语境（in `/app`、for example `/hooks`）说明它是**路径**
+    """
+    found: set[str] = set()
+    for m in REF_CMD_TICK.finditer(body):
+        name = m.group(1)
+        before = body[max(0, m.start() - 24): m.start()]
+        after = body[m.end(): m.end() + 12]
+        if CMD_PATH_CTX.search(before):
+            continue
+        if not CMD_VERB_NEAR.search(before) and not CMD_VERB_NEAR.search(after):
+            continue
+        found.add(name)
+    found |= set(REF_CMD_VERB.findall(body))
+    return found
 
 
 def ref_agents(body: str) -> set[str]:
@@ -366,7 +396,7 @@ def verify_one(owner: str, repo: str, args) -> int:
                 continue
             body = "\n".join(txt.splitlines()[: max(args.read, 400)])
             sibs = set(REF_SIBLING.findall(body))
-            cmds = set(REF_CMD_TICK.findall(body)) | set(REF_CMD_VERB.findall(body))
+            cmds = ref_commands(body)
             agents = ref_agents(body)
             missing_sib = sorted(s for s in sibs if s not in all_dirs)
             missing_cmd = sorted(c for c in cmds if c not in real_cmds)
