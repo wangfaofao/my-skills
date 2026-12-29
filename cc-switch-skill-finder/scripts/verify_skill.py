@@ -370,8 +370,18 @@ def verify_one(owner: str, repo: str, args) -> int:
     if deep and targets:
         print("=== 正文引用检查（★ 跨文件引用会不会断链）")
         all_dirs = {d.split("/")[-1] for d in dirs}
-        real_cmds = {p[len("commands/"):-len(".toml")] for p in paths
-                     if p.startswith("commands/") and p.endswith(".toml")}
+        # commands/ 下的斜杠命令。★ .md 和 .toml 都算 ——
+        # 实测 maggy 25 个全是 .md，addyosmani 11 md + 20 toml。
+        # 只认 .toml 会把一大半命令误报成「不存在」（连错两轮报告的事实错误）。
+        real_cmds = set()
+        for p in paths:
+            if not p.startswith("commands/"):
+                continue
+            base = p[len("commands/"):]
+            for suf in (".toml", ".md", ".yaml", ".yml"):
+                if base.endswith(suf):
+                    real_cmds.add(base[: -len(suf)])
+                    break
         # agent 定义：agents/x.md、.gemini/agents/x.md、x.agent.md、agents/x.yaml …
         agent_names = set()
         for p in paths:
@@ -413,8 +423,15 @@ def verify_one(owner: str, repo: str, args) -> int:
             if cmds:
                 hit = sorted(c for c in cmds if c in real_cmds)
                 miss = sorted(c for c in cmds if c not in real_cmds)
-                print(f"        引用斜杠命令: {hit or '—'}"
-                      + (f"   ⚠️ 不存在: {miss}" if miss else ""))
+                # ★ 分两类报，性质完全不同：
+                #   「仓库有但装不进来」—— commands/ 不跟 CC Switch 安装
+                #   「仓库里根本没有」—— 真的断链
+                # 混在一起报会导致报告写出事实错误（实测连错两轮）。
+                if hit:
+                    print(f"        引用斜杠命令: {hit}")
+                    print(f"            ⚠️ 仓库里有，但 commands/ 不会跟 CC Switch 装进来 → 装了也用不了")
+                if miss:
+                    print(f"        ❌ 仓库里根本没有的斜杠命令: {miss}")
         print()
 
     # ---- 按模式取正文段落 ----
