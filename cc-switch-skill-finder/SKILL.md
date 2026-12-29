@@ -221,11 +221,16 @@ python3 ~/.cc-switch/skills/cc-switch-skill-finder/scripts/verify_skill.py <owne
 - 仓库里**所有** SKILL.md 的路径 + name + description（含**同名出现在多个目录**的重复情况）
 - **正文里的跨文件引用，以及这些引用在仓库里到底存不存在**
   —— `../other/SKILL.md` 会断链吗？`/some-command` 真的存在吗？
+  正文点名的 **sub-agent**（`codebase_investigator` 之类）在仓库里有定义吗？
 - `hooks/` `commands/` `plugin.json` `marketplace.json` 清单
   —— 这些**不会**被 CC Switch 装进来，要提前告诉用户会缺什么
 
 实测：`alinaqi/maggy` 的 `code-deduplication` 正文里提到的 `/audit-duplicates` 和
 `/update-code-index` **在仓库里根本不存在** —— 一次调用就看出来了，装完等于半残。
+
+实测：`google-gemini/gemini-cli` 的 `review-duplication` 正文点名
+`codebase_investigator` / `generalist` 两个 sub-agent，**仓库里没有这些 agent 定义**
+—— 流程跑不通。这类引用也只有脚本查得到。
 
 > 目录多于 25 个的仓库只列路径，用 `--dirs` 指定要深入的那几个，避免几十次 HTTP。
 
