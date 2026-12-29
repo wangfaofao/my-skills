@@ -267,6 +267,14 @@ def main() -> int:
         print(f"    （目录多于 25 个，共 {len(dirs)} 个，只列路径；"
               f"用 --dirs 指定要深入的几个，或 --grep 定位）")
 
+    # 仓库规模预警 —— 在 CC Switch 界面里搜名字会撞车几十条同名副本。
+    if len(dirs) > 100:
+        print(f"    ⚠️ 仓库规模大：{len(dirs)} 个 skill 目录。"
+              f"在 CC Switch 界面里搜名字极易撞车同名副本，装之前务必用 --check 确认路径。")
+    if len(paths) > 5000:
+        print(f"    ⚠️ 仓库共 {len(paths)} 个文件 —— 属于超大仓，通常是聚合仓库，"
+              f"单个 skill 质量参差，优先找专精的小仓库。")
+
     targets_for_body = want_dirs or sorted(dirs)
     bodies: dict[str, str] = {}
     if deep:
