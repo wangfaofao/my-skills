@@ -245,14 +245,15 @@ def search_skills_sh(keywords: list[str], limit: int) -> list[dict]:
         rows, st = _query_skills_sh(" ".join(keywords), limit)
         absorb(rows, f"semantic:{' '.join(keywords)}" if st == "semantic" else st or "semantic")
 
+    # 双模式 × 多词会让条数爆炸（实测 4 词 × limit 25 → 98 条）。
+    # 不做全局截断（会砍掉精准结果），改成按命中词分组打印 —— 见 print_layer3_grouped。
     out = []
     for sk in raw:
-        source = sk.get("source", "")
         out.append(
             {
                 "layer": 3,
                 "name": sk.get("skillId") or sk.get("name", ""),
-                "source": source,
+                "source": sk.get("source", ""),
                 "installs": sk.get("installs"),
                 "description": "",  # skills.sh 搜索结果不带描述
                 "installed": False,
@@ -301,6 +302,36 @@ def print_table(results: list[dict], width: int = 90) -> None:
             print(f"  {r['name']:<28} {r['source']:<32} {branch:<8} {installs:>10}{flag}{dup}{tag}")
             if r.get("description"):
                 print(f"      {_clip(r['description'], width)}")
+
+
+def print_layer3_grouped(rows: list[dict], width: int = 90) -> None:
+    """层 3 按「命中词」分组打印。
+
+    双模式 × 多词会得到几十上百条。全平铺的话，泛词（code / test / design）命中的
+    噪音会把精准结果淹掉。改成按命中词分组 —— 相当于一次调用并行跑了 N 个独立
+    查询，agent 能直接看出哪个词召回了什么。
+    """
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        how = r.get("match") or "?"
+        # "fuzzy:duplication" → 组名 "duplication"；"semantic:a b c" → 组名 "a b c (描述)"
+        if how.startswith("fuzzy:"):
+            key = how[len("fuzzy:"):]
+        elif how.startswith("semantic:"):
+            key = how[len("semantic:"):] + "  [描述命中]"
+        else:
+            key = how
+        groups.setdefault(key, []).append(r)
+
+    print(f"\n=== {LAYER_NAMES[3]}（{len(rows)} 条，按命中词分组）")
+    for key, items in groups.items():
+        print(f"\n  ── 命中「{key}」（{len(items)} 条）")
+        for r in items:
+            installs = f"{r['installs']:,}" if isinstance(r.get("installs"), int) else "-"
+            branch = r.get("branch") or ""
+            flag = " [已装]" if r.get("installed") else ""
+            dup = " [同名fork]" if r.get("duplicate") else ""
+            print(f"    {r['name']:<30} {r['source']:<32} {branch:<8} {installs:>10}{flag}{dup}")
 
 
 def main() -> int:
@@ -359,7 +390,12 @@ def main() -> int:
         if not results:
             print("\n全网、本地都没有命中。换关键词再试（记得用英文）。")
         else:
-            print_table(results)
+            l3 = [r for r in results if r["layer"] == 3]
+            rest = [r for r in results if r["layer"] != 3]
+            if l3:
+                print_layer3_grouped(l3)
+            if rest:
+                print_table(rest)
     return 0
 
 
