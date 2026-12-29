@@ -51,6 +51,10 @@ LAST_HTTP = 0
 
 # SKILL.md 正文里可能出现的引用形态
 REF_SIBLING = re.compile(r"\.\./([A-Za-z0-9_.-]+)/SKILL\.md")
+# 同目录下的相对路径引用（./scripts/x.sh、references/y.md、categories/*.json）。
+# 这类引用不会出现在 SKILL.md 的 frontmatter 里，只能从正文正则捞。
+# ★ 但要排除「运行时生成」的目录 —— 脚本自己会产出、仓库里本来就不该有。
+REF_RELPATH = re.compile(r"(?<![\w/.])(\./[A-Za-z0-9_.-]+/[A-Za-z0-9_.*-]+)")
 # 斜杠命令只认两种明确形态：反引号包住的，或动词后紧跟的。
 # 这样就不会把 src/utils/dates.ts 这类路径当成命令。
 REF_CMD_TICK = re.compile(r"`/([a-z][a-z0-9-]{2,})`")
@@ -414,10 +418,12 @@ def verify_one(owner: str, repo: str, args) -> int:
             sibs = set(REF_SIBLING.findall(body))
             cmds = ref_commands(body)
             agents = ref_agents(body)
+            # 同目录下的相对路径引用（./scripts/x.sh、references/y.md …）
+            rels = {m for m in REF_RELPATH.findall(body)}
             missing_sib = sorted(s for s in sibs if s not in all_dirs)
             missing_cmd = sorted(c for c in cmds if c not in real_cmds)
             missing_agent = sorted(a for a in agents if a not in agent_names)
-            if not sibs and not cmds and not agents:
+            if not sibs and not cmds and not agents and not rels:
                 continue
             print(f"    {d}")
             if sibs:
@@ -438,6 +444,19 @@ def verify_one(owner: str, repo: str, args) -> int:
                     print(f"            ⚠️ 仓库里有，但 commands/ 不会跟 CC Switch 装进来 → 装了也用不了")
                 if miss:
                     print(f"        ❌ 仓库里根本没有的斜杠命令: {miss}")
+            if rels:
+                # 相对路径：仓库里没有的才报。但要排除「运行时生成」的目录 ——
+                # 正文里 "Save each output as ./duplicates/{}" 这种是产物目录，
+                # 仓库里本来就不该有（脚本自己会建）。
+                rel_dirs = {r.split("/")[1] for r in rels if "/" in r}
+                generated = {g for g in rel_dirs
+                             if re.search(rf"(?:save|write|create|output to|generat\w*)[^.\n]{{0,40}}{re.escape(g)}",
+                                         body, re.I)}
+                real_missing = sorted(r for r in rels
+                                      if r.split("/")[1] not in generated
+                                      and not any(p.endswith(r[2:]) for p in paths))
+                if real_missing:
+                    print(f"        ⚠️ 正文引用的相对路径在仓库里没有: {real_missing}")
         print()
 
     # ---- 按模式取正文段落 ----
