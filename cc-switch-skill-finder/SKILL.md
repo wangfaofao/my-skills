@@ -242,10 +242,15 @@ verify_skill.py kucherenko/jscpd alinaqi/maggy brianlovin/agent-config
 `codebase_investigator` / `generalist` 两个 sub-agent，**仓库里没有这些 agent 定义**
 —— 流程跑不通。这类引用也只有脚本查得到。
 
-> ⚠️ **sub-agent 检查仍可能误报**：正文里的 MCP 工具名（`code_execute` /
-> `similar_code`）、字段值（`counts` / `needs-human-review`）也会被算进去。
-> 实测 fallow 仓库因此报了 10 条假缺失。**写报告前用 `--grep` 看一眼正文原句**，
-> 确认那是真的 agent 定义缺失，再写进报告。
+> ⚠️ **sub-agent 检查仍可能误报**。两种常见情况：
+> - 正文里的 MCP 工具名（`code_execute` / `similar_code`）、字段值
+>   （`counts` / `needs-human-review`）会被算成 agent
+> - **宿主程序内置的 sub-agent 不以文件形式存在** —— 例如 Gemini CLI 自带的
+>   `generalist`，仓库里当然查不到，但它在 Gemini 里能跑
+>
+> 实测 fallow 仓库因此报了 10 条假缺失；sonarqube 的 `list_organizations`
+> 其实是 MCP 工具名。**写报告前用 `--grep` 看正文原句**，确认那是真的
+> agent 定义缺失，再写进报告 —— 并且说清楚「在哪个宿主里能用」。
 
 > 目录多于 25 个的仓库只列路径，用 `--dirs` 指定要深入的那几个，避免几十次 HTTP。
 
