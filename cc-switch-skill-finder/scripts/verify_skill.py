@@ -370,14 +370,20 @@ def verify_one(owner: str, repo: str, args) -> int:
     if deep and targets:
         print("=== 正文引用检查（★ 跨文件引用会不会断链）")
         all_dirs = {d.split("/")[-1] for d in dirs}
-        # commands/ 下的斜杠命令。★ .md 和 .toml 都算 ——
-        # 实测 maggy 25 个全是 .md，addyosmani 11 md + 20 toml。
-        # 只认 .toml 会把一大半命令误报成「不存在」（连错两轮报告的事实错误）。
+        # commands/ 下的斜杠命令。★ 目录布局很分散（实测）：
+        #     commands/          (maggy)
+        #     .claude/commands/  (addyosmani)  ← Claude Code 标准位置
+        #     .gemini/commands/  (gemini-cli)
+        #     fallow/commands/   (fallow，在子目录下)
+        #   所以扫全仓库任意 `**/commands/<name>.*`，不只认根下的 commands/。
+        # ★ .md / .toml / .yaml 都算 —— maggy 25 个全是 .md，
+        #   只认 .toml 会把一大半命令误报成「不存在」。
         real_cmds = set()
         for p in paths:
-            if not p.startswith("commands/"):
+            parts = p.split("/")
+            if len(parts) < 2 or parts[-2] != "commands":
                 continue
-            base = p[len("commands/"):]
+            base = parts[-1]
             for suf in (".toml", ".md", ".yaml", ".yml"):
                 if base.endswith(suf):
                     real_cmds.add(base[: -len(suf)])
