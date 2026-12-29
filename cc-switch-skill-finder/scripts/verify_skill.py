@@ -127,6 +127,30 @@ def frontmatter(text: str) -> tuple[str, str]:
     return name, desc
 
 
+def code_search(owner: str, repo: str, pattern: str, limit: int = 30) -> list[str]:
+    """GitHub code search —— 找含关键词的文件路径，不下载正文。
+
+    大仓库（几千个 SKILL.md）用本地遍历正文会超时；这个 API 一次就能定位。
+    """
+    q = f"{pattern} repo:{owner}/{repo} filename:SKILL.md"
+    url = f"{API}/search/code?q={urllib.parse.quote(q)}&per_page={limit}"
+    req = urllib.request.Request(url, headers={"User-Agent": "skill-finder/1.0",
+                                               "Accept": "application/vnd.github+json"})
+    tk = token()
+    if tk:
+        req.add_header("Authorization", f"Bearer {tk}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        print(f"[!] code search HTTP {exc.code}", file=sys.stderr)
+        return []
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        print(f"[!] code search 失败：{exc}", file=sys.stderr)
+        return []
+    return [it.get("path", "") for it in (data.get("items") or [])]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="一次核验一个 skill 仓库")
     ap.add_argument("repo", help="owner/name")
@@ -236,9 +260,12 @@ def main() -> int:
     # 目录多的时候不逐个拉正文（一次 HTTP 一个文件，太慢），只列路径。
     want_dirs = [d.strip() for d in args.dirs.split(",") if d.strip()]
     deep = bool(want_dirs) or not args.no_body
-    if deep and not want_dirs and len(dirs) > 25 and not args.grep:
+    if deep and not want_dirs and len(dirs) > 25:
+        # 大仓库不逐个拉正文（一次 HTTP 一个文件，10,793 个必然超时）。
+        # --grep 走 code search 定位，不依赖 bodies。
         deep = False
-        print("    （目录多于 25 个，只列路径；用 --dirs 指定要深入的几个）")
+        print(f"    （目录多于 25 个，共 {len(dirs)} 个，只列路径；"
+              f"用 --dirs 指定要深入的几个，或 --grep 定位）")
 
     targets_for_body = want_dirs or sorted(dirs)
     bodies: dict[str, str] = {}
@@ -258,7 +285,16 @@ def main() -> int:
             name, desc = frontmatter(bodies[d])
         by_name.setdefault(name or d.split("/")[-1], []).append(d)
         rows.append((d, name, desc, f"{d}/SKILL.md"))
-    for d, name, desc, sm in rows:
+    # 大仓库的 skill 列表会爆炸（实测 10,793 个目录 → 10,842 行输出）。
+    # 只列路径时也要限行，否则一次输出就把上下文撑满。
+    MAX_LIST = 200
+    listed = rows
+    if len(rows) > MAX_LIST:
+        listed = rows[:MAX_LIST]
+        print(f"    ⚠️ 共 {len(rows)} 个目录，只列前 {MAX_LIST} 个。"
+              f"用 --grep <词> 直接定位，或 --check <路径> 查特定目录。")
+
+    for d, name, desc, sm in listed:
         dup = len(by_name.get(name or d.split("/")[-1], [])) > 1
         print(f"    {d}" + ("   ⚠️同名重复" if dup else ""))
         if name:
@@ -301,17 +337,37 @@ def main() -> int:
         pat = re.compile(args.grep, re.I)
         print(f"=== 正文匹配 /{args.grep}/")
         hit_any = False
-        for d, name, desc, sm in targets:
-            txt = bodies.get(d) or raw_text(owner, repo, branch, sm)
-            if not txt:
-                continue
-            for i, line in enumerate(txt.splitlines(), 1):
-                if pat.search(line):
-                    hit_any = True
-                    print(f"    {d}:{i}   {line.strip()[:220]}")
-        if not hit_any:
-            print("    （没有匹配的正文行）")
-        print()
+
+        # 大仓库：本地遍历正文会超时（实测 10,793 目录 → 180s 超时）。
+        # 改用 GitHub code search 先定位文件，再只拉命中的那几份正文。
+        if len(dirs) > 200 and not want_dirs:
+            found = code_search(owner, repo, args.grep)
+            print(f"    （仓库有 {len(dirs)} 个 skill 目录，走 code search 定位，"
+                  f"命中 {len(found)} 个文件）")
+            for p in found:
+                d = p[:-len("/SKILL.md")] if p.endswith("/SKILL.md") else p
+                txt = raw_text(owner, repo, branch, p)
+                if not txt:
+                    continue
+                for i, line in enumerate(txt.splitlines(), 1):
+                    if pat.search(line):
+                        hit_any = True
+                        print(f"    {d}:{i}   {line.strip()[:220]}")
+            if not hit_any:
+                print("    （没有匹配的正文行）")
+            print()
+        else:
+            for d, name, desc, sm in targets:
+                txt = bodies.get(d) or raw_text(owner, repo, branch, sm)
+                if not txt:
+                    continue
+                for i, line in enumerate(txt.splitlines(), 1):
+                    if pat.search(line):
+                        hit_any = True
+                        print(f"    {d}:{i}   {line.strip()[:220]}")
+            if not hit_any:
+                print("    （没有匹配的正文行）")
+            print()
 
     # ---- 正文节选 ----
     if args.read:
