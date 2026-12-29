@@ -8,13 +8,20 @@
 层 3 与 CC Switch 界面「skills.sh」页签是**同一个索引、同一份数据**；
 只有层 3 有安装量，是判断质量的主要依据。
 
+★ 层 3 的检索机制（2026-12-29 实测）：searchType 由**查询词数**决定，
+   不是 Algolia 参数能控的（type=/mode=/searchType= 都无效）：
+     单词 → fuzzy    → 按 skill **名字**匹配，精准
+     多词 → semantic → 按 **描述向量**匹配，噪音大、且词序影响结果
+   所以层 3 **两种都跑**（逐词 fuzzy + 整组 semantic），按命中词分组输出。
+   词不能截断：`duplication` ✅ / `duplicat` ❌（fuzzy 降级成噪音）。
+
 本脚本**只读**，不安装、不写任何文件。层 3 只发 GET 请求。
 
 用法:
     python3 search_skills.py <kw1> [kw2 ...] [--limit N] [--layer 1|2|3] [--json]
 
 例:
-    python3 search_skills.py code review --limit 10
+    python3 search_skills.py code duplication --limit 10
     python3 search_skills.py deploy kubernetes --layer 3 --json
 """
 
