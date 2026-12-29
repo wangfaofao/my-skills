@@ -174,15 +174,19 @@ search_skills.py duplicat      # ❌ azure-messaging / seo-audit —— fuzzy �
 # 1) 主查询：给 2-4 个完整英文词，脚本自动跑 fuzzy + semantic 两种
 search_skills.py code duplication --layer 3 --limit 25
 
-# 2) 看标注：优先信 [名字命中]，[描述命中] 要再核验
+# 2) 结果按「命中词」分组，每组就是一个独立查询的召回
+#    → 「duplication」组里全是 sonar-duplication / code-deduplication / fallow（对题）
+#    → 「code」组里是 agent-browser / azure-*（泛词噪音，跟本需求无关）
+#    噪音被隔离在自己的组里，不会淹掉对题的结果
+
 # 3) 结果不对 → 换完整的同义词再来一轮（duplication / dedup / clone / refactoring）
 
 # 4) 扫本地查功能重复：层 1/2 加 --any，词分开传
 search_skills.py duplication refactoring --layer 1 --any
 ```
 
-主查询拿到的是**权威那一批**（安装量能排序、能看出官方 vs fork）；
-扩召只是补漏，结果要跟主查询交叉验证，不能单独当结论。
+**看分组，别看总数。** 「命中 code」那一组全是噪音，不代表你的需求没有解 ——
+去看「命中 duplication」那一组。
 
 ### 第 0 层：先看你自己已加载的 skill（最便宜的一层）
 
@@ -263,8 +267,9 @@ skills.sh 索引的是 skill 的**英文** name + description。实测：
 | `写单元测试` | ❌ 最高 201 安装，主流 tdd/jest skill 一个没出 |
 | `生成Word文档` | ❌ 出来的是 `wecom-cli` 之类，`anthropics/skills/docx`（24 万）不出现 |
 
-**所以第一步是把用户的中文需求翻译成英文关键词**，一次给 2–4 个候选词 —— 但这 2–4 个词是
-**分开跑的几组查询**，不是一次查询里的 AND 交集。
+**所以第一步是把用户的中文需求翻译成英文关键词**，一次给 2–4 个**完整的**英文词 ——
+脚本会把它们拆成各自独立的查询（fuzzy 按名字 + 一组 semantic 按描述），
+再按命中词分组给你，噪音自动隔离。
 
 常用中英对照见 `references/keyword-map.md`。里面还有一批**容易译错**的：
 
